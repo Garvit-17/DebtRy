@@ -1,0 +1,33 @@
+import express from 'express';
+import cors from 'cors';
+import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
+import { checkDb as defaultCheckDb, lazyDb } from './lib/db.js';
+import { authRouter, meRouter } from './modules/auth/routes.js';
+import { usersRouter } from './modules/users/routes.js';
+import { auditRouter } from './modules/audit/routes.js';
+
+// `checkDb` is injectable so tests can simulate the database being up or down.
+export function createApp({ config, checkDb = defaultCheckDb, db = lazyDb } = {}) {
+  const app = express();
+  app.use(cors({ origin: config?.CLIENT_ORIGIN ?? true }));
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/health', async (_req, res) => {
+    try {
+      await checkDb();
+      res.json({ status: 'ok', db: 'up' });
+    } catch (err) {
+      console.error('Health check: database unreachable:', err.message);
+      res.status(503).json({ status: 'degraded', db: 'down' });
+    }
+  });
+
+  app.use('/auth', authRouter({ db, config }));
+  app.use(meRouter({ db, config }));
+  app.use('/users', usersRouter({ db, config }));
+  app.use('/audit', auditRouter({ db, config }));
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

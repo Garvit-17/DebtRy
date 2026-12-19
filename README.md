@@ -1,0 +1,97 @@
+# ClearX: Settlement Approvals Platform (MVP)
+
+Internal tool for approving loan settlements. See [docs/architecture.md](docs/architecture.md) and [docs/mvp-build-guide.md](docs/mvp-build-guide.md).
+
+## Prerequisites
+
+- Node.js 20 or newer
+- A PostgreSQL 16 database. Pick **one**:
+  - **Homebrew (local):** `brew install postgresql@16 && brew services start postgresql@16 && createdb clearx`. If another Postgres already uses port 5432, add `port = 5433` to `/opt/homebrew/var/postgresql@16/postgresql.conf`, restart the service and use `createdb -p 5433 clearx`.
+  - **Docker:** `docker compose up -d` (uses `docker-compose.yml`, port 5432).
+  - **Neon (remote):** create a project at neon.tech and copy both connection strings (pooled and direct). Some company networks (for example Zscaler) block Neon's hostnames at DNS level; use a local database there.
+
+## Quick start
+
+```bash
+npm install
+cp .env.example .env            # in the repo root, then edit it (server also reads server/.env)
+npm run migrate -w server       # create tables and the audit-log trigger
+npm run seed -w server          # demo users
+npm run dev                     # API on :4000 and client on :5173
+```
+
+### Environment variables (`.env` in the repo root)
+
+| Variable        | Required       | Default                 | Notes                                                           |
+| --------------- | -------------- | ----------------------- | --------------------------------------------------------------- |
+| `DATABASE_URL`  | yes            |                         | App connection. Neon: the pooled URL, ending `?sslmode=require` |
+| `DIRECT_URL`    | for migrations |                         | Used by `prisma migrate`. Same as `DATABASE_URL` unless on Neon |
+| `JWT_SECRET`    | yes            |                         | Long random string                                              |
+| `PORT`          | no             | `4000`                  |                                                                 |
+| `UPLOAD_DIR`    | no             | `./uploads`             | Local file storage                                              |
+| `CLIENT_ORIGIN` | no             | `http://localhost:5173` | Allowed CORS origin                                             |
+
+The server refuses to start if `DATABASE_URL` or `JWT_SECRET` is missing. Example local URLs:
+
+- Docker: `postgresql://clearx:clearx@localhost:5432/clearx`
+- Homebrew: `postgresql://<your-mac-username>@localhost:5432/clearx` (or `:5433`)
+
+### Check it works
+
+```bash
+curl localhost:4000/health
+# {"status":"ok","db":"up"}   (503 {"status":"degraded","db":"down"} if the database is unreachable)
+```
+
+## Demo logins (demo data only)
+
+`npm run seed -w server` creates these users. **All use the password `Passw0rd1`.** The seed is safe to run repeatedly, never resets existing passwords, and refuses to run when `NODE_ENV=production`.
+
+| Email                                      | Role    | Designation |
+| ------------------------------------------ | ------- | ----------- |
+| `admin@clearx.test`                        | admin   |             |
+| `maker1@clearx.test`, `maker2@clearx.test` | maker   |             |
+| `acm@clearx.test`                          | checker | ACM         |
+| `zcm@clearx.test`                          | checker | ZCM         |
+| `ncm@clearx.test`                          | checker | NCM         |
+| `ed@clearx.test`                           | checker | ED          |
+| `ceo@clearx.test`                          | checker | CEO         |
+
+Reporting chain: ACM → ZCM → NCM → ED → CEO.
+
+## Database, migrations and the audit log
+
+- Schema lives in `server/prisma/schema.prisma`. Create or apply migrations with `npm run migrate -w server` (reads `.env` from the repo root).
+- On Neon, migrations use `DIRECT_URL` (non-pooled); the app uses `DATABASE_URL` (pooled).
+- `audit_logs` is **append-only**: a database trigger rejects `UPDATE`, `DELETE` and `TRUNCATE`. Because of that, rows cannot be cleaned up; to wipe a dev database, reset it as a whole (`npm run prisma -w server -- migrate reset`, which Prisma asks you to confirm).
+- `GET /audit?entity_type=USER&entity_id=<id>` (admin only) shows the history.
+
+## Commands
+
+| Command                             | What it does                                |
+| ----------------------------------- | ------------------------------------------- |
+| `npm run dev`                       | API and client together                     |
+| `npm run dev:server` / `dev:client` | One side only                               |
+| `npm test`                          | Server tests (Vitest, no database needed)   |
+| `npm run lint` / `npm run format`   | ESLint / Prettier                           |
+| `npm run migrate -w server`         | Create/apply Prisma migrations              |
+| `npm run seed -w server`            | Load demo users                             |
+| `npm run build -w client`           | Production build of the client              |
+| `node server/test/devFakeServer.js` | Dev only: API on an in-memory fake database |
+
+## Layout
+
+```
+client/   React + Vite + Ant Design (src/pages, components, auth, api)
+server/   Express API (src/modules, lib, middleware) + prisma/ (schema, migrations, seed)
+docs/     Architecture, build guide, prototype
+openspec/ Specs and change history
+```
+
+## Troubleshooting
+
+- `npm install` fails with a cache permission error: run `npm install --cache /tmp/clearx-npm-cache`.
+- Prisma needs network access on first install to download its engine. After a schema change run `npx prisma generate` inside `server/`.
+- `/health` says `db: down`: check `DATABASE_URL`, that Postgres is running (`pg_isready -p <port>`), and that nothing else owns the port.
+- Neon errors: the URL must contain `sslmode=require`. If the hostname does not resolve (`nslookup` says REFUSED), your network or security client blocks it.
+- Port 4000 already in use: another API instance is running; stop it or set `PORT`.

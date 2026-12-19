@@ -1,0 +1,41 @@
+import { Routes, Route, Navigate } from 'react-router-dom';
+import AppLayout from './components/AppLayout.jsx';
+import Placeholder from './pages/Placeholder.jsx';
+import NotFound from './pages/NotFound.jsx';
+import Login from './pages/Login.jsx';
+import Users from './pages/Users.jsx';
+import UserCreate from './pages/UserCreate.jsx';
+import { RequireAuth, RequireRole } from './auth/guards.jsx';
+import { useAuth } from './auth/AuthContext.jsx';
+import { NAV_ITEMS, homeFor } from './routes.js';
+
+function Home() {
+  const { user } = useAuth();
+  return <Navigate to={homeFor(user.role)} replace />;
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<RequireAuth />}>
+        <Route element={<AppLayout />}>
+          <Route index element={<Home />} />
+          {NAV_ITEMS.map((item) => (
+            <Route key={item.key} element={<RequireRole roles={item.roles} />}>
+              {item.key === '/users' ? (
+                <>
+                  <Route path="/users" element={<Users />} />
+                  <Route path="/users/new" element={<UserCreate />} />
+                </>
+              ) : (
+                <Route path={`${item.key}/*`} element={<Placeholder title={item.title} />} />
+              )}
+            </Route>
+          ))}
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}

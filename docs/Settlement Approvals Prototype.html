@@ -1,0 +1,1663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settlement Approval Canvas</title>
+<meta name="claude:search" content="A settlement approval platform prototype. Sections: write approval routing rules in plain language, create settlement offers for loan accounts as a maker, approve or reject them in an approver panel by designation, manage platform users, and upload loan data from Excel in a data management section. Claude reads the policy to return the approval levels, the designations or named approvers at each level, and whether all or only some must approve. Looks like a crisp engineering datasheet in cobalt and white; similar to an approval matrix or delegation-of-authority builder.">
+<script type="application/json" id="state">{"policy":"if the {{principal waiver}} is less than or equal to 20,000 but this is not more than 20% of the total principal, then i need the approval of ACM and ZCM both one after the another however if the {{principal waiver}} is 20,000 and this is greater than 20% of the total principal. then i need approval of only CEO\n\n\nif the {{interest waiver}} is less than or equal to 20,000 but this is not more than 20% of the total interest, then i need the approval of ED and NCM both one after the another however if the {{interest waiver}} is 20,000 and this is greater than 20% of the total interest then i need approval of CEO","savedAt":"9 Dec 2026, 08:59 pm"}</script>
+<script>
+// Downloaded copy: runs without claude.ai. Approval routing uses the built-in rule reader below and
+// "Save policy" keeps the policy in this browser. File downloads are not available in this copy.
+(function(){
+ try{var s=localStorage.getItem('sac-saved-state');var el=document.getElementById('state');if(s&&el)el.textContent=s}catch(e){}
+ var local={artifact:{publish:function(html){var m=html.match(/<script type="application\/json" id="state">([\s\S]*?)<\/script>/);try{if(m)localStorage.setItem('sac-saved-state',m[1].replace(/\\u003c/g,'<'))}catch(e){}setTimeout(function(){location.reload()},50);return Promise.resolve()}}};
+ window.__cu=function(n){return Promise.resolve(n==='sample'?window.__offlineSample:local[n]||null)};
+})();
+// Offline stand-in for Claude, used only in the downloaded copy: a built-in reader for approval policies
+// written as "if {{variable}} is up to X / above Y% … then approval of A and B one after another, however if … then C".
+window.__offlineSample=(function(){
+ const DES=['ACM','ZCM','NCM','ED','CEO'];
+ const num=s=>Number(String(s).replace(/[,₹\s]/g,''));
+ function conds(text,V){ // -> {ok:bool|null, parsed:n}
+  text=text.replace(/\bRule\s+\d+[^\n]*\n/gi,' ').replace(/less than or equal to|less than or equal/gi,'lte ').replace(/greater than or equal to|greater than or equal/gi,'gte ');
+  let cur=V,parsed=0,res=[],anyOr=/\bor\b/i.test(text);
+  const chunks=text.split(/\b(?:and|but|or)\b|,\s/i);
+  for(let ch of chunks){const m=ch.match(/\{\{\s*([a-z ]+?)\s*\}\}/i);if(m)cur=m[1].toLowerCase();if(cur!==V)continue;
+   const between=ch.match(/between\s*₹?\s*([\d,]+(?:\.\d+)?)\s*(%?)\s*(?:and|-|to)\s*₹?\s*([\d,]+(?:\.\d+)?)\s*(%?)/i);
+   const n=ch.match(/₹?\s*(\d[\d,]*(?:\.\d+)?)\s*(%|percent)?/i);if(!n)continue;
+   const val=num(n[1]),pct=!!n[2],c=ch.toLowerCase();let op=null;
+   if(/\blte\b|up ?to|not more than|not above|not exceed|at most|maximum|within|<=|≤/.test(c))op='le';
+   else if(/\bgte\b|at least|minimum|>=|≥/.test(c))op='ge';
+   else if(/less than|below|under|</.test(c))op='lt';
+   else if(/greater than|more than|above|exceed|over|>/.test(c))op='gt';
+   else if(pct&&val===100)op='eq';
+   if(!op)continue;parsed++;res.push({pct,op,val})}
+  return {list:res,any:anyOr,parsed}}
+ function test(cs,a,p){if(!cs.list.length)return null;const f=c=>{const x=c.pct?p:a;return c.op==='le'?x<=c.val:c.op==='lt'?x<c.val:c.op==='gt'?x>c.val:c.op==='ge'?x>=c.val:Math.abs(x-c.val)<1e-9};
+  return cs.any?cs.list.some(f):cs.list.every(f)}
+ function approvers(text){
+  const lines=text.split(/\n/).filter(l=>/level\s*\d/i.test(l));
+  const lvl=(s)=>{const d=DES.filter(x=>new RegExp('\\b'+x+'s?\\b').test(s.toUpperCase()));d.sort((a,b)=>s.toUpperCase().search(new RegExp('\\b'+a))-s.toUpperCase().search(new RegExp('\\b'+b)));
+   const t=d.length>1&&/\b(either|any one|or)\b/i.test(s)&&!/\b(both|all)\b/i.test(s)?'OR':d.length>1?'AND':'AND';return {designations:d,approval_type:/any one|any \w+ can/i.test(s)&&d.length>1?'OR':t}};
+  if(lines.length)return lines.map(lvl).filter(l=>l.designations.length);
+  const L=lvl(text);if(!L.designations.length)return [];
+  if(L.designations.length>1&&/one after|after the other|sequen|followed by|in order|then\s+(acm|zcm|ncm|ed|ceo)/i.test(text))return L.designations.map(d=>({designations:[d],approval_type:'AND'}));
+  return [L]}
+ function route(policy,V,a,p){const amb=[],levels=[],adds=[];let matched=false;
+  const blocks=policy.split(/\n\s*\n|(?=\bRule\s+\d)/i).map(b=>b.trim()).filter(Boolean);
+  let def=null;
+  for(const b of blocks){
+   if(/^default\b/i.test(b)){def=b;continue}
+   const first=b.match(/\{\{\s*([a-z ]+?)\s*\}\}/i);if(!first||first[1].toLowerCase()!==V)continue;
+   const append=/\badd\b.*\blevel\b|last level is always|final level/i.test(b);
+   const clauses=b.split(/\b(?:however|otherwise|else)\b/i);let hit=null;
+   for(const cl of clauses){const sp=cl.split(/\bthen\b|route to|,\s*(?=add|the last)/i);const cond=sp[0],appr=sp.slice(1).join(' ')||cl;
+    const cs=conds(cond,V),r=test(cs,a,p);if(r){hit=appr;break}}
+   if(hit===null&&clauses.length>1){const first=conds(clauses[0].split(/\bthen\b|route to/i)[0],V);if(first.list.length&&test(first,a,p)===false)hit=clauses[clauses.length-1].split(/\bthen\b|route to/i).slice(1).join(' ')}
+   if(hit===null)continue;const lv=approvers(hit);
+   if(append)adds.push(...lv);else if(!matched){matched=true;levels.push(...lv)}}
+  if(!matched&&def){levels.push(...approvers(def.replace(/^default:?/i,'')));amb.push('No rule matched; used the default route.')}
+  adds.forEach(l=>{if(!levels.some(x=>x.designations.some(d=>l.designations.includes(d))))levels.push(l)});
+  amb.push('Worked out by the built-in rule reader in this downloaded copy, not by Claude. Check unusual policies in the online prototype.');
+  return {total_approval_levels:levels.length,approval_levels:levels.map((l,i)=>({level:i+1,...l,named_approvers:[]})),ambiguities:amb}}
+ const fromPrompt=p=>{const pol=(p.match(/POLICY:\n"""\n([\s\S]*?)\n"""/)||[])[1]||'';const cj=(p.match(/all amounts in INR:\n([\s\S]*?)\n\nReturn ONLY/)||[])[1]||'{}';
+  const c=JSON.parse(cj),V=Object.keys(c)[0],f=c[V]||{};return route(pol,V,f.waiver_amount_inr||0,f.waiver_percent||0)};
+ const s=async p=>({text:JSON.stringify(fromPrompt(p))});s.json=async p=>fromPrompt(p);s._route=route;return s})();
+
+</script>
+
+<style>
+/* VOICE: precise, operational — a credit-ops control sheet.
+   IDEA: a delegation-of-authority datasheet: policy text in, approval ladder out.
+   PICTURE: the approval ladder itself — numbered levels stepping down, large.
+   COLOUR and TYPE: cobalt strip, white sheet, pale cobalt zones; Space Grotesk + Inter.
+   LAYOUT: strip on top, two panels side by side (policy | case + ladder), stacked under 960px. */
+/* Theme: primary cream #F3EEE3 and ink #111111, secondary burnt orange #D9541E */
+:root{color-scheme:light dark;--bg:light-dark(#F3EEE3,#111111);--ink:light-dark(#111111,#F3EEE3);--mute:light-dark(#645E53,#A9A395);--zone:light-dark(#E9E2D3,#23211E);--line:light-dark(#D7CEBC,#3A3732);--co:light-dark(#111111,#D9541E);--on-co:light-dark(#FFFFFF,#111111);--co2:light-dark(#111111,#E8743F);--acc:#D9541E;--on-acc:#111111;--acc-ink:light-dark(#9C3A12,#F08A5A);--side:#111111;--ok:light-dark(#2F7A4B,#7FD3A0);--warn:light-dark(#B42318,#FF8A80);--card:light-dark(#FFFCF6,#1B1A18)}
+:root{accent-color:var(--co)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;margin:0;line-height:1.1;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--co2);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.pw .btn[data-peek],#u-pwt{display:none}
+</style>
+</head>
+<body>
+
+<style>
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);color:#F3EEE3;border-right:1px solid light-dark(transparent,#2A2824);padding:22px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:22px;overflow-y:auto}
+.brand{font:700 19px/1.15 "Space Grotesk",Inter,sans-serif;padding:0 10px}.brand small{display:block;font:400 12.5px/1.4 Inter,sans-serif;color:#A29C90;margin-top:6px}
+.nav{display:grid;gap:4px}
+.nav a{color:#D6D0C3;text-decoration:none;padding:10px 12px;border-radius:10px;font-weight:600;font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;white-space:nowrap}
+.nav a:hover{background:rgba(243,238,227,.09);color:#fff}.nav a[aria-selected=true]{background:var(--acc);color:var(--on-acc)}
+.nav a[aria-selected=true] .badge{background:var(--on-acc);color:var(--acc)}
+.badge{background:var(--acc);color:var(--on-acc);font-weight:700;border-radius:999px;font-size:12px;padding:1px 7px}
+.content{min-width:0}
+.me{margin-top:auto;border-top:1px solid rgba(243,238,227,.16);padding:14px 10px 0;display:grid;gap:6px;font-size:12.5px;color:#A29C90}
+.me select{width:100%;border:0;border-radius:8px;padding:8px 10px;min-height:40px;font-size:14px;background:#F3EEE3;color:#111111}
+#meRole{font-size:12.5px;color:#fff}
+.st-Consent{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc-ink)}
+.st-Accepted{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.st-CustRejected{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.consent{border:1px solid var(--co2);background:var(--zone);border-radius:12px;padding:14px 16px;margin:0 0 16px}
+.consent h3{font-size:16px;margin-bottom:6px}
+.grp{display:grid;gap:2px;margin:6px 0}
+.gh{width:100%;border:0;background:transparent;color:#D6D0C3;font:600 15px Inter,sans-serif;padding:10px 12px;min-height:44px;border-radius:10px;display:flex;align-items:center;justify-content:space-between;text-align:left}
+.gh:hover{background:rgba(243,238,227,.09);color:#fff}.gh.on{color:#fff}
+.chev{transition:transform .15s;font-size:12px}.gh[aria-expanded=false] .chev{transform:rotate(-90deg)}
+.gitems{display:grid;gap:2px}.gitems[hidden]{display:none}
+.subtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 16px;overflow-x:auto}
+.subtabs button{border:0;background:none;padding:10px 14px;min-height:44px;font-weight:600;color:var(--mute);border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.subtabs button[hidden]{display:none}
+.subtabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
+.ct.pick tbody tr.dis{cursor:default;color:var(--mute)}.ct.pick tbody tr.dis:hover{background:none}
+.nav a.sub{padding-left:24px;font-weight:500;font-size:14.5px;position:relative}
+.nav a.sub::before{content:"";position:absolute;left:12px;top:50%;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.6;transform:translateY(-50%)}
+@media(max-width:860px){.me{margin:0;border:0;padding:0;min-width:180px}.me label,#meRole{display:none}.grp{display:flex;margin:0}.gh{width:auto;white-space:nowrap}.gitems{display:flex}.nav a.sub{padding-left:12px}.nav a.sub::before{display:none}.app{grid-template-columns:minmax(0,1fr)}.side{position:sticky;z-index:5;height:auto;flex-direction:row;align-items:center;gap:12px;padding:8px 12px}.brand small{display:none}.brand{font-size:16px;padding:0 4px;white-space:nowrap}.nav{display:flex;overflow-x:auto}}
+</style>
+<div class="app">
+<aside class="side">
+  <div class="brand">Settlement approvals<small>Policy, settlement offers and approvals</small></div>
+  <nav class="nav" aria-label="Sections">
+    <a href="#users" id="tb-users" aria-selected="false">Users</a>
+    <a href="#data" id="tb-data" aria-selected="false">Data management</a>
+    <div class="grp" id="grpS"><button type="button" class="gh" id="ghS" aria-expanded="true" aria-controls="grpSItems">Settlement<span class="chev" aria-hidden="true">▾</span></button><div class="gitems" id="grpSItems">
+      <a href="#policy" id="tb-policy" class="sub" aria-selected="true">Policy setup</a>
+      <a href="#maker" id="tb-maker" class="sub" aria-selected="false">Case management <span class="badge" id="pendBadge" hidden></span></a>
+      <a href="#ledger" id="tb-ledger" class="sub" aria-selected="false">Settlement ledger</a>
+    </div></div>
+    <div class="grp" id="grpC"><button type="button" class="gh" id="ghC" aria-expanded="false" aria-controls="grpCItems">Communications<span class="chev" aria-hidden="true">▾</span></button><div class="gitems" id="grpCItems" hidden>
+      <a href="#cvend" id="tb-cvend" class="sub" aria-selected="false">Vendor integrations</a>
+      <a href="#ctpl" id="tb-ctpl" class="sub" aria-selected="false">DLT templates</a>
+      <a href="#clog" id="tb-clog" class="sub" aria-selected="false">Communication log</a>
+    </div></div>
+  </nav>
+  <div class="me"><label for="meSel">Signed in as <span class="note" style="color:#A29C90">(prototype)</span></label><select id="meSel"></select><span id="meRole"></span></div>
+</aside>
+<div class="content">
+
+<style>
+.wrap{display:block;max-width:1000px;margin:0 auto}
+.pane{padding:clamp(20px,3vw,36px) max(3vw,16px)}
+.pane+.pane{border-left:1px solid var(--line)}
+.ph{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.ph h2{font-size:22px}
+.step{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--co);color:var(--on-co);font:600 13px "Space Grotesk";margin-right:8px;vertical-align:2px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:9px 14px;min-height:44px;font-weight:500;font-size:14px}
+.btn:hover{border-color:var(--co2)}
+.btn.pri{background:var(--co);border-color:var(--co);color:var(--on-co);font-weight:600}
+.btn.pri:hover:not(:disabled){box-shadow:inset 0 -3px 0 var(--acc)}
+.btn.pri:disabled{opacity:.55;cursor:wait}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip{border:1px dashed var(--line);background:var(--zone);border-radius:999px;padding:6px 12px;font-size:13px;min-height:36px}
+.chip:hover{border-style:solid;border-color:var(--co2)}
+textarea#policy{width:100%;min-height:560px;resize:vertical;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:18px;font:15px/1.65 Inter,sans-serif}
+.meta{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:8px}
+.note{font-size:13px;color:var(--mute)}
+@media(max-width:960px){.wrap{grid-template-columns:minmax(0,1fr)}.pane+.pane{border-left:0;border-top:1px solid var(--line)}textarea#policy{min-height:380px}}
+</style>
+<main class="wrap tab" id="tab-policy">
+<section class="pane" aria-labelledby="pol-h">
+  <div class="ph">
+    <h2 id="pol-h">Approval policy</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" id="resetBtn" type="button">Load sample</button>
+      <button class="btn pri" id="saveBtn" type="button">Save policy</button>
+    </div>
+  </div>
+  <p class="note" style="margin:0 0 10px">Write rules in plain language using the variables below. Conditions can use amount (₹), percentage, or both — e.g. "{{principal waiver}} up to ₹20,000 but not above 50%". For each level, name the designation (and person, if needed) and say whether all or only some must approve.</p>
+  <div class="chips" id="vars" aria-label="Insert variable"></div>
+  <div class="chips" id="desg" aria-label="Insert designation"></div>
+  <textarea id="policy" spellcheck="true" aria-label="Settlement approval policy"></textarea>
+  <div class="meta"><span id="saveState">Not saved yet</span><span id="charCount"></span></div>
+</section>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.fld{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--card)}
+.fld h3{font-size:15px;margin-bottom:8px}
+.fld label{display:block;font-size:13px;color:var(--mute);margin:6px 0 4px}
+.in{display:flex;gap:6px}
+.in input{flex:1;width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:16px;background:var(--card);min-height:44px;text-align:right;font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
+.seg button{border:0;background:transparent;padding:0 12px;min-height:44px;min-width:44px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--co);color:var(--on-co)}
+.calc{font-size:13px;color:var(--co2);margin-top:6px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wide{grid-column:1/-1}
+.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.os{background:var(--zone)!important}
+.fld.gov{border-color:var(--co2);box-shadow:0 0 0 1px var(--co2)}
+#gov{font:600 16px "Space Grotesk"}
+@media(max-width:700px){.g3{grid-template-columns:minmax(0,1fr)}}
+.total{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--zone);border-radius:10px;padding:12px 14px;font-variant-numeric:tabular-nums}
+.total b{font:600 20px "Space Grotesk";white-space:nowrap}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</main>
+
+<style>
+.tab[hidden]{display:none!important}
+.ptype{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.ptype label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer;font-weight:500}
+.ptype label:has(input:checked){border-color:var(--co2);background:var(--zone)}
+.emi{display:grid;grid-template-columns:70px minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}
+.emi .no{font-weight:600;color:var(--mute);padding-bottom:12px}
+.emi label{display:block;font-size:13px;color:var(--mute)}
+.emi input,.pdate{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:16px;background:var(--card);min-height:44px;margin-top:4px}
+.pdate{max-width:240px}
+.ptot{font-size:14px;margin-top:6px}
+table.mini{min-width:0;width:auto}.mini td,.mini th{padding:6px 14px 6px 0}
+@media(max-width:600px){.emi{grid-template-columns:50px minmax(0,1fr)}.emi label,.emi button{grid-column:2}}
+.pill{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.box{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:12px;font-size:14px}
+.box h3{font-size:15px;margin-bottom:4px}.box ul{margin:0;padding-left:18px}
+.box.warn{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 18px;text-align:center;color:var(--mute);margin-top:16px}
+.err{color:var(--warn)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-right-color:transparent;border-radius:50%;animation:r .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes r{to{transform:rotate(360deg)}}
+.cgrid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:24px;align-items:start}
+.trkbox{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--card);position:sticky;top:16px}
+.trk{list-style:none;margin:10px 0 0;padding:0}
+.trk li{position:relative;padding:0 0 18px 28px}
+.trk li::before{content:"";position:absolute;left:8px;top:18px;bottom:0;width:2px;background:var(--line)}
+.trk li:last-child::before{display:none}
+.trk .dot{position:absolute;left:0;top:2px;width:18px;height:18px;border-radius:50%;border:2px solid var(--line);background:var(--card);display:grid;place-items:center;font-size:10px;color:#fff}
+.trk .t-done .dot{background:var(--ok);border-color:var(--ok)}
+.trk .t-rework .dot{background:var(--warn);border-color:var(--warn)}
+.trk .t-now .dot{border-color:var(--co2);box-shadow:0 0 0 4px color-mix(in srgb,var(--co2) 20%,transparent)}
+.trk .t-info .dot{width:10px;height:10px;left:4px;top:6px;background:var(--line);border:0}
+.trk b{display:block;font-size:14.5px}.trk .tm{font-size:12.5px;color:var(--mute)}
+.trk .cm{font-size:13.5px;margin-top:4px;background:var(--zone);border-radius:8px;padding:6px 10px}
+.trk .t-up b{color:var(--mute);font-weight:500}
+.st-Rework{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.ct{width:100%;border-collapse:collapse;font-size:14px;min-width:720px}
+.ct th{font-size:12.5px;color:var(--mute);text-align:left;font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line);background:var(--zone)}
+.ct td{padding:10px 8px;border-bottom:1px solid var(--line)}.ct .r{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ct tbody tr{cursor:pointer}.ct tbody tr:hover{background:var(--zone)}
+@media(max-width:960px){.cgrid{grid-template-columns:minmax(0,1fr)}.trkbox{position:static}}
+table.lt{width:100%;border-collapse:collapse;font-size:13.5px;min-width:1040px}
+#mkDetail,#mkList,#mkCase,#mkPick,#uForm,#uList,#uView{border-left:0!important}
+.uhd{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+.uhd h2{font-size:26px}.uhd .note{margin-top:4px}
+.ut tbody tr{cursor:pointer}.ut tbody tr:hover{background:var(--zone)}
+.lt td.w{white-space:normal;min-width:110px}
+.lt th{font-size:12.5px;color:var(--mute);text-align:left;font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line);background:var(--zone);white-space:nowrap}
+.lt td{padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.lt .r{text-align:right;font-variant-numeric:tabular-nums}.lt th.r{text-align:right}
+.lt tbody tr{cursor:pointer}.lt tbody tr:hover{background:var(--zone)}
+.lt .nm{font-weight:600}.lnk{border:0;background:none;padding:0;font-weight:600;color:var(--co2);text-align:left;min-height:32px}.lnk:hover{text-decoration:underline}.lt .btn{min-height:36px;padding:6px 12px}
+.appr{border:1px solid var(--co2);background:var(--zone);border-radius:12px;padding:14px 16px}
+.apn{font:600 16px "Space Grotesk"}.apn b{font-size:26px;color:var(--co2);margin-right:4px}
+.apl{margin:4px 0 0;padding-left:18px;font-size:14px}
+.scroll{overflow-x:auto}
+.mk{display:grid;grid-template-columns:300px minmax(0,1fr);max-width:1400px;margin:0 auto}
+.acc{border-right:1px solid var(--line)}
+.acclist{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px;max-height:720px;overflow:auto}
+.acclist button{width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 12px;min-height:44px}
+.acclist button[aria-current=true]{border-color:var(--co2);background:var(--zone);box-shadow:inset 3px 0 0 var(--co2)}
+.acclist b{display:block;font-size:14px}.acclist span{font-size:12.5px;color:var(--mute)}
+.kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 16px;margin:0 0 16px}
+.kv div{border-bottom:1px solid var(--line);padding-bottom:6px}.kv dt{font-size:12.5px;color:var(--mute)}.kv dd{margin:0;font-weight:500;overflow-wrap:anywhere}
+.outs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ot{background:var(--zone);border-radius:10px;padding:10px 12px}.ot span{display:block;font-size:12.5px;color:var(--mute)}.ot b{font:600 18px "Space Grotesk";white-space:nowrap}
+.ot.big{background:#111111;color:#F3EEE3}.ot.big span{color:#F08A5A}
+.sh{font-size:17px;margin:22px 0 10px}
+table.st{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;min-width:560px}
+.st th{font-size:12.5px;color:var(--mute);text-align:left;font-weight:500;padding:8px;border-bottom:1px solid var(--line)}
+.st td{padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.st .r,.st th.r{text-align:right}.st tfoot td{font-weight:600;border-bottom:0}
+.ti{width:110px;border:1px solid var(--line);border-radius:8px;padding:8px;text-align:right;font-size:16px;background:var(--card);min-height:40px}
+.ti.bad{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
+.final{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.final div{border:1px solid var(--line);border-radius:10px;padding:12px 14px}.final span{display:block;font-size:13px;color:var(--mute)}.final b{font:700 clamp(20px,2.4vw,26px) "Space Grotesk";white-space:nowrap}
+.final div:last-child{border-color:var(--co2);background:var(--zone);box-shadow:inset 5px 0 0 var(--acc)}.final div:last-child b{color:var(--co2)}
+.drop{display:block;border:1.5px dashed var(--line);border-radius:10px;padding:16px;text-align:center;cursor:pointer;font-weight:600;color:var(--co2)}
+.drop:hover{border-color:var(--co2)}
+.docs{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}
+.docs li{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 4px 4px 10px;font-size:13px;max-width:100%}
+.docs li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.docs button{border:0;background:transparent;min-width:32px;min-height:32px;color:var(--mute)}
+.rem{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card);font-size:16px;resize:vertical}
+.route{list-style:none;padding:0;margin:8px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.route li{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;background:var(--card)}
+.route .lno{font:700 13px "Space Grotesk";color:var(--mute);margin-right:4px}
+.route .d{font-weight:600}.route .d.ok{color:var(--ok)}.route .d.ok::after{content:" ✓"}
+.route i{font-style:normal;font-size:11px;font-weight:600;color:var(--mute);margin:0 3px}
+.route li.cur{border-color:var(--co2);background:var(--zone)}.route li.done{border-color:var(--ok)}.route li.rej{border-color:var(--warn)}
+.route .arr{border:0;background:none;padding:0;color:var(--mute)}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:14px;background:var(--card)}
+.card>header{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:10px}
+.cn{font:600 18px "Space Grotesk"}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:600}.btn.no{color:var(--warn);border-color:var(--warn)}
+.st-Pending{background:var(--zone);color:var(--co2)}.st-Approved{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.st-Rejected{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.cl details{border-bottom:1px solid var(--line)}
+.udata{border:1px solid var(--line);border-radius:12px;padding:0 14px;margin:0 0 16px;background:var(--card)}
+.udata summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.udata summary .note{font-weight:400}.udata h4{font-size:13px;color:var(--mute);font-weight:600;margin:6px 0 8px;text-transform:uppercase;letter-spacing:.04em}
+.udata .kv{margin-bottom:14px}
+.cl summary,.cl .hdr{display:grid;grid-template-columns:100px minmax(0,1.3fr) minmax(0,1fr) 130px minmax(0,1.3fr);gap:10px;padding:10px 4px;cursor:pointer;align-items:center;list-style:none;font-size:14px}
+.cl summary::-webkit-details-marker{display:none}
+.cl .hd{font-size:12.5px;color:var(--mute);cursor:default}
+.cl .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cl .body{padding:4px 4px 14px}
+.hist{list-style:none;margin:6px 0 0;padding:0;font-size:13px}
+.hist li{padding:4px 0 4px 14px;border-left:2px solid var(--line)}.hist time{color:var(--mute);margin-right:6px}
+.viewas{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.cnt{display:inline-block;margin-left:5px;font-size:11px;font-weight:700;background:var(--acc);color:var(--on-acc);border-radius:999px;padding:0 6px}
+@media(max-width:960px){.mk{grid-template-columns:minmax(0,1fr)}.acc{border-right:0;border-bottom:1px solid var(--line)}.acclist{max-height:240px}}
+@media(max-width:700px){.outs,.final{grid-template-columns:repeat(2,minmax(0,1fr))}.final{grid-template-columns:minmax(0,1fr)}.cl summary{grid-template-columns:minmax(0,1fr) auto}.cl summary .x{display:none}.cl .hdr{display:none}}
+</style>
+<section id="tab-maker" class="tab" hidden aria-label="Settlement case management">
+  <div id="mkList" class="pane" style="max-width:1300px;margin:0 auto">
+    <div class="ph"><h2>Case management</h2><button class="btn pri" type="button" id="mkNew">+ Create settlement offer</button></div>
+    <div class="subtabs" role="tablist"><button type="button" role="tab" id="stCases" aria-selected="true">Settlement cases</button><button type="button" role="tab" id="stAppr" aria-selected="false">Approval panel <span class="badge" id="pendBadge2" hidden></span></button></div>
+    <div id="pCases">
+      <div class="ubar">
+        <div class="in"><input id="cQ" type="search" placeholder="Search customer, Loan ID or case ID" style="text-align:left" aria-label="Search cases"></div>
+        <select id="cSt" aria-label="Filter by status"><option value="">All statuses</option><option value="Pending">Approval pending</option><option value="Rework">Rework</option><option value="Consent">Customer consent pending</option><option value="Accepted">Customer accepted</option><option value="CustRejected">Customer rejected</option></select>
+      </div>
+      <div id="subs"></div>
+    </div>
+    <div id="pAppr" hidden>
+      <div class="ph" style="margin-bottom:10px"><div class="viewas"><span class="note">Signed in as</span><span id="asSeg"></span></div><button class="btn" id="resetCases" type="button">Reset sample cases</button></div>
+      <div id="inbox"></div>
+      <h3 class="sh">All settlement cases</h3>
+      <div id="allCases" class="cl"></div>
+    </div>
+  </div>
+  <div id="mkPick" class="pane" hidden style="max-width:1100px;margin:0 auto">
+    <button class="btn" type="button" id="mkPBack" style="margin-bottom:14px">← Case management</button>
+    <div class="ph"><h2>Create settlement offer</h2></div>
+    <p class="note" style="margin:-6px 0 12px">Select the loan account. Loans come from Data management → Settlement eligible cases.</p>
+    <div class="in" style="width:min(380px,100%);margin-bottom:12px"><input id="accQ" type="search" placeholder="Search customer name or Loan ID" style="text-align:left" aria-label="Search loan accounts"></div>
+    <div class="scroll"><table class="ct pick"><thead><tr><th>Customer name</th><th>Loan ID</th><th>Product</th><th>City</th><th class="r">Total outstanding</th><th></th></tr></thead><tbody id="accBody"></tbody></table></div>
+  </div>
+  <div id="mkCase" class="pane" hidden style="max-width:1200px;margin:0 auto">
+    <button class="btn" type="button" id="mkCBack" style="margin-bottom:14px">← Case management</button>
+    <div id="mkCaseBody"></div>
+  </div>
+  <div id="mkDetail" class="pane" hidden style="max-width:1100px;margin:0 auto">
+    <button class="btn" type="button" id="mkBack" style="margin-bottom:14px">← Case management</button>
+    <div id="mkMain"></div>
+  </div>
+</section>
+
+
+
+<style>
+.ufrm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px;max-width:820px}
+.ufrm .f label{display:block;font-size:13px;font-weight:500;margin-bottom:5px}
+.ufrm .f label i{color:var(--warn);font-style:normal}
+.ufrm input,.ufrm select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:16px;background:var(--card);min-height:44px}
+.ufrm .f.bad input,.ufrm .f.bad select{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
+.ufrm .em{font-size:12.5px;color:var(--warn);margin-top:4px;min-height:0}
+.ufrm .hint{font-size:12.5px;color:var(--mute);margin-top:4px}
+.ufrm .full{grid-column:1/-1}
+.ufrm .sec{grid-column:1/-1;font:600 15px "Space Grotesk";margin-top:8px;padding-top:12px;border-top:1px solid var(--line)}
+.ufrm .sec:first-child{margin-top:0;padding-top:0;border-top:0}
+.pw{display:flex;gap:6px}.pw input{flex:1}.pw button{flex:none;min-width:64px}
+.ufrm .rg{display:flex;gap:8px;flex-wrap:wrap}
+.ufrm .rg label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-height:44px;font-size:15px;margin:0;cursor:pointer;font-weight:500}
+.ufrm .rg input{width:auto;min-height:0}
+.ufrm .rg label:has(input:checked){border-color:var(--co2);background:var(--zone)}
+table.ut{width:100%;border-collapse:collapse;font-size:14px;min-width:860px}
+.ut th{font-size:12.5px;color:var(--mute);text-align:left;font-weight:500;padding:10px 8px;border-bottom:1px solid var(--line);background:var(--zone);white-space:nowrap}
+.ut td{padding:10px 8px;border-bottom:1px solid var(--line)}
+.ut .nm b{display:block}.ut .nm span{font-size:12.5px;color:var(--mute)}
+.ut tr.off td{color:var(--mute)}.ut tr.off .lnk{color:var(--mute)}
+.st-Active{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.st-Inactive{background:color-mix(in srgb,var(--mute) 18%,transparent);color:var(--mute)}
+.ubar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.ubar .in{width:min(300px,100%)}
+.ubar select{border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:44px;background:var(--card);font-size:15px}
+.ustat{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.ustat div{background:var(--zone);border-radius:10px;padding:8px 14px;font-size:13px;color:var(--mute)}.ustat b{display:block;font:600 20px "Space Grotesk";color:var(--ink)}
+@media(max-width:700px){.ufrm{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="tab-users" class="tab" hidden aria-label="Users">
+  <div id="uList" class="pane" style="max-width:1300px;margin:0 auto">
+    <div class="ph"><h2>Users</h2><button class="btn pri" type="button" id="uNew">+ Create user</button></div>
+    <p class="note" style="margin:-6px 0 14px">Everyone who can sign in to the platform. Sample users for the prototype.</p>
+    <div class="ustat" id="uStat"></div>
+    <div class="ubar">
+      <div class="in"><input id="uQ" type="search" placeholder="Search name, email or employee ID" style="text-align:left" aria-label="Search users"></div>
+      <select id="uRole" aria-label="Filter by role"><option value="">All roles</option><option>Settlement maker</option><option>Settlement checker</option></select>
+      <select id="uStatus" aria-label="Filter by status"><option value="">All statuses</option><option>Active</option><option>Inactive</option></select>
+    </div>
+    <div class="scroll"><table class="ut"><thead><tr><th>Name</th><th>Employee ID</th><th>Role</th><th>Designation</th><th>Reporting manager</th><th>Status</th><th>Action</th></tr></thead><tbody id="uBody"></tbody></table></div>
+    <p class="note" id="uMsg" role="status" style="margin-top:10px"></p>
+  </div>
+  <div id="uView" class="pane" hidden style="max-width:1000px;margin:0 auto">
+    <button class="btn" type="button" id="uVBack" style="margin-bottom:14px">← All users</button>
+    <div id="uVBody"></div>
+  </div>
+  <div id="uForm" class="pane" hidden style="max-width:1000px;margin:0 auto">
+    <button class="btn" type="button" id="uBack" style="margin-bottom:14px">← All users</button>
+    <div class="ph"><h2 id="uFT">Create user</h2></div>
+    <form id="uF" class="ufrm" novalidate>
+      <div class="sec">Personal details</div>
+      <div class="f"><label for="u-fn">First name <i>*</i></label><input id="u-fn" autocomplete="off"><div class="em"></div></div>
+      <div class="f"><label for="u-ln">Last name <i>*</i></label><input id="u-ln" autocomplete="off"><div class="em"></div></div>
+      <div class="f"><label for="u-eid">Employee ID <i>*</i></label><input id="u-eid" autocomplete="off" placeholder="e.g. EMP10458"><div class="em"></div></div>
+      <div class="f"><label for="u-mob">Mobile number <i>*</i></label><div class="pw"><span class="btn" style="pointer-events:none;min-width:56px;display:grid;place-items:center">+91</span><input id="u-mob" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="10-digit mobile number"></div><div class="em"></div></div>
+      <div class="sec">Login credentials</div>
+      <div class="f"><label for="u-em">Email ID <i>*</i></label><input id="u-em" type="email" autocomplete="off" placeholder="name@company.com"><div class="hint">Used to sign in to the platform</div><div class="em"></div></div>
+      <div class="f"><label for="u-pw">Password <i>*</i></label><div class="pw"><input id="u-pw" type="text" autocomplete="new-password"><button class="btn" type="button" id="u-pwt">Show</button></div><div class="hint" id="u-pwh">At least 8 characters, with a letter and a number</div><div class="em"></div></div>
+      <div class="sec">Role &amp; hierarchy</div>
+      <div class="f full"><label>Role <i>*</i></label><div class="rg" id="u-role"><label><input type="radio" name="urole" value="Settlement maker">Settlement maker</label><label><input type="radio" name="urole" value="Settlement checker">Settlement checker</label></div><div class="em"></div></div>
+      <div class="f"><label for="u-des">Designation <i>*</i></label><select id="u-des"></select><div class="em"></div></div>
+      <div class="f"><label for="u-rm">Reporting manager</label><select id="u-rm"></select><div class="hint">Only active users are listed</div><div class="em"></div></div>
+      <div class="full tools" style="margin-top:6px;display:flex;gap:10px"><button class="btn pri" type="submit" id="uSub">Create user</button><button class="btn" type="button" id="uCancel">Cancel</button></div>
+    </form>
+  </div>
+</section>
+
+
+<style>
+#dList,#dUp{border-left:0!important}
+.dcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin-bottom:8px}
+.dcard{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--card);display:flex;flex-direction:column;gap:10px}
+.dcard h3{font-size:18px}.dcard p{margin:0;font-size:14px;color:var(--mute)}
+.dcard .meta2{font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.dcard .btn:disabled{opacity:.5;cursor:not-allowed}
+.dcard.soon{border-style:dashed;background:transparent;justify-content:center;align-items:center;text-align:center;min-height:180px;color:var(--mute)}
+.steps{display:grid;gap:16px}
+.stp{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--card)}
+.stp>h3{font-size:17px;margin-bottom:8px;display:flex;align-items:center;gap:10px}
+.stp>h3 .step{margin:0}
+.cols{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.cols span{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px;background:var(--zone)}
+.colgrp{margin:10px 0 0}.colgrp h4{font-size:12.5px;color:var(--mute);font-weight:600;margin:10px 0 6px}
+.cols span.rq{border-color:var(--co2);font-weight:600}
+.dz{display:block;border:2px dashed var(--line);border-radius:14px;padding:30px 16px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s}
+.dz:hover,.dz.over{border-color:var(--co2);background:var(--zone)}
+.dz b{display:block;font:600 17px "Space Grotesk";color:var(--co2);margin-bottom:4px}
+.dsum{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 12px}
+.dsum div{border-radius:10px;padding:8px 14px;font-size:13px;background:var(--zone);color:var(--mute)}.dsum b{display:block;font:600 20px "Space Grotesk";color:var(--ink)}
+.dsum .e b{color:var(--warn)}.dsum .n b{color:var(--ok)}
+table.dt{width:100%;border-collapse:collapse;font-size:13.5px;min-width:900px}
+.dt th{font-size:12.5px;color:var(--mute);text-align:left;font-weight:500;padding:8px;border-bottom:1px solid var(--line);background:var(--zone);white-space:nowrap}
+.dt td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.dt .r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dt tr.err td{background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.dt .iss{color:var(--warn);font-size:12.5px;min-width:200px}
+.dt td:nth-child(3){white-space:nowrap}
+.st-New{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.st-Update{background:var(--zone);color:var(--co2)}.st-Error{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.st-Completed{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.st-Partial{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.fbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+.fileline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;margin-bottom:10px}
+</style>
+<section id="tab-data" class="tab" hidden aria-label="Data management">
+  <div id="dList" class="pane" style="max-width:1300px;margin:0 auto">
+    <div class="ph"><h2>Data management</h2></div>
+    <p class="note" style="margin:-6px 0 16px">Bring data into the platform with Excel uploads.</p>
+    <div class="dcards">
+      <div class="dcard">
+        <h3>Settlement eligible cases</h3>
+        <p>Upload the loans that can be settled — customer, address and outstanding amounts. They become available in Case management, and their figures fill the settlement offer.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="button" id="dOpenLoan">Upload file</button><button class="btn" type="button" data-tpl>Download template</button></div>
+        <div class="meta2" id="dLoanMeta"></div>
+      </div>
+      <div class="dcard">
+        <h3>Repossession eligible cases</h3>
+        <p>Upload the loans eligible for repossession.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="button" disabled title="Columns not defined yet">Upload file</button><button class="btn" type="button" disabled>Download template</button></div>
+        <div class="meta2">Columns for this upload are not defined yet.</div>
+      </div>
+    </div>
+    <h3 class="sh" style="margin-top:28px">Upload history</h3>
+    <div class="scroll"><table class="dt"><thead><tr><th>Upload type</th><th>File name</th><th>Uploaded on</th><th>Uploaded by</th><th class="r">Rows</th><th class="r">New</th><th class="r">Updated</th><th class="r">Failed</th><th>Status</th></tr></thead><tbody id="dHist"></tbody></table></div>
+  </div>
+
+  <div id="dUp" class="pane" hidden style="max-width:1200px;margin:0 auto">
+    <button class="btn" type="button" id="dBack" style="margin-bottom:14px">← Data management</button>
+    <div class="ph"><h2>Upload settlement eligible cases</h2></div>
+    <div class="steps">
+      <div class="stp">
+        <h3><span class="step">1</span>Download the template</h3>
+        <p class="note" style="margin:0">Fill one row per loan. Columns marked * are required; amounts in ₹, numbers only; dates as DD-MM-YYYY. An existing CLIENT_LOAN_ID updates that loan, a new one adds it.</p>
+        <div id="dCols"></div>
+        <button class="btn" type="button" data-tpl>Download template (.xlsx)</button> <span class="note" id="dTplMsg" role="status"></span>
+      </div>
+      <div class="stp">
+        <h3><span class="step">2</span>Upload the filled file</h3>
+        <label class="dz" id="dDrop" for="dFile"><b>Choose a file or drop it here</b><span class="note">.xlsx, .xls or .csv · up to 10,000 rows</span></label>
+        <input type="file" id="dFile" accept=".xlsx,.xls,.csv" hidden>
+        <p class="note err" id="dFileErr" role="alert" style="margin:8px 0 0"></p>
+      </div>
+      <div class="stp" id="dReview" hidden>
+        <h3><span class="step">3</span>Review and import</h3>
+        <div class="fileline" id="dFileLine"></div>
+        <div class="dsum" id="dSum"></div>
+        <div class="fbar"><span class="seg" id="dFilt"><button type="button" data-f="all" aria-pressed="true">All rows</button><button type="button" data-f="err" aria-pressed="false">Errors only</button></span>
+          <button class="btn" type="button" id="dErrDl">Download error report (.csv)</button></div>
+        <div class="scroll"><table class="dt"><thead><tr><th>Row</th><th>Result</th><th>Loan ID</th><th>Customer name</th><th>Product</th><th class="r">DPD</th><th class="r">Principal outstanding</th><th class="r">Interest due</th><th class="r">Fees due</th><th>Issues</th></tr></thead><tbody id="dRows"></tbody></table></div>
+        <p class="note" id="dMore" style="margin:8px 0 0"></p>
+        <div class="tools" style="display:flex;gap:10px;margin-top:14px;align-items:center;flex-wrap:wrap"><button class="btn pri" type="button" id="dImport">Import</button><button class="btn" type="button" id="dCancel">Choose another file</button><span class="note" id="dImpMsg" role="status"></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.cmw{max-width:1200px;margin:0 auto}
+.cmsteps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px;font-size:13px;color:var(--mute)}
+.cmsteps span{border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:var(--card)}
+.cmsteps span.on{border-color:var(--co2);color:var(--co2);font-weight:600;background:var(--zone)}
+.prov{display:flex;gap:10px;flex-wrap:wrap}
+.ufrm .prov label{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:200px;cursor:pointer;font-weight:600;font-size:15px;margin:0}
+.ufrm .prov label span{font-weight:400;font-size:12.5px;color:var(--mute)}
+.ufrm .prov label:has(input:checked){border-color:var(--co2);background:var(--zone);box-shadow:inset 0 0 0 1px var(--co2)}
+.prov input{position:absolute;opacity:0;pointer-events:none}
+.ufrm textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:15px/1.5 Inter,sans-serif;background:var(--card);min-height:110px;resize:vertical}
+.ufrm .f.bad textarea{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)}
+.ro{display:flex;gap:6px}.ro input{flex:1;background:var(--zone)!important;font-size:14px!important}
+.vmap{display:grid;gap:8px}
+.vmap div{display:grid;grid-template-columns:110px minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:center}
+.vmap b{font-size:13px}.vmap .note{overflow-wrap:anywhere}
+.smsprev{border:1px solid var(--line);border-radius:16px 16px 16px 4px;background:var(--zone);padding:12px 14px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-width:420px}
+.smsprev mark{background:color-mix(in srgb,var(--co2) 18%,transparent);color:inherit;border-radius:3px;padding:0 2px}
+.smsmeta{font-size:12.5px;color:var(--mute);margin-top:6px}
+.cmhead{font-size:12px;color:var(--mute);margin-bottom:6px;font-weight:600;letter-spacing:.03em}
+.st-Submitted{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.st-Failed{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.evcard{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.evcard h3{font-size:17px;margin:0}.evcard header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px}
+.tgl{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;cursor:pointer;min-height:44px}
+.tgl input{appearance:none;width:40px;height:22px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;margin:0;transition:background .15s}
+.tgl input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.tgl input:checked{background:var(--ok)}.tgl input:checked::after{left:21px}
+pre.req{background:var(--zone);border:1px solid var(--line);border-radius:10px;padding:12px;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.lgdet td{background:var(--zone)}
+@media(max-width:700px){.vmap div{grid-template-columns:1fr}}
+@media(max-width:900px){.ctgrid{grid-template-columns:minmax(0,1fr)!important}.ctgrid aside{position:static!important}}
+.ut .nm .lnk{display:block}
+</style>
+<section id="tab-cvend" class="tab" hidden aria-label="Vendor integrations">
+  <div id="cvList" class="pane cmw">
+    <div class="ph"><h2>Vendor integrations</h2><button class="btn pri" type="button" id="cvNew">+ Add integration</button></div>
+    <p class="note" style="margin:-6px 0 14px">Connect the lender's own SMS platform. Messages triggered by platform events are sent through it, using the lender's DLT registration.</p>
+    <div class="cmsteps"><span class="on">1 · Vendor integration</span><span>2 · DLT templates and events</span></div>
+    <div class="scroll"><table class="ut"><thead><tr><th>Integration</th><th>Provider</th><th>Sender ID</th><th>Principal entity ID</th><th>Credentials</th><th>Status</th></tr></thead><tbody id="cvBody"></tbody></table></div>
+  </div>
+  <div id="cvForm" class="pane cmw" hidden>
+    <button class="btn" type="button" id="cvBack" style="margin-bottom:14px">← Vendor integrations</button>
+    <div class="ph"><h2 id="cvFT">Add integration</h2></div>
+    <form id="cvF" class="ufrm" novalidate>
+      <div class="sec">Provider</div>
+      <div class="f full"><div class="prov" id="cv-prov">
+        <label><input type="radio" name="cvp" value="MSG91">MSG91<span>Flow API · control.msg91.com</span></label>
+        <label><input type="radio" name="cvp" value="Gupshup">Gupshup<span>Enterprise SMS API · enterprise.smsgupshup.com</span></label>
+      </div><div class="em"></div></div>
+      <div class="f"><label for="cv-name">Integration name <i>*</i></label><input id="cv-name" autocomplete="off" placeholder="e.g. MSG91 – Collections"><div class="em"></div></div>
+      <div class="f"><label for="cv-status">Status</label><select id="cv-status"><option>Active</option><option>Inactive</option></select><div class="hint">Only active integrations send messages</div></div>
+      <div class="sec">API credentials</div>
+      <div id="cv-msg91" class="full" style="display:contents">
+        <div class="f"><label for="cv-authkey">Auth key <i>*</i></label><div class="pw"><input id="cv-authkey" type="text" autocomplete="off" placeholder="From MSG91 → Authkey"><button class="btn" type="button" data-peek="cv-authkey">Show</button></div><div class="hint" id="cv-authkey-h">Stored encrypted; never shown again after saving</div><div class="em"></div></div>
+        <div class="f"><label for="cv-route">Route</label><select id="cv-route"><option value="4">4 · Transactional / service</option><option value="1">1 · Promotional</option></select><div class="hint">Route 4 for settlement and collection messages</div></div>
+      </div>
+      <div id="cv-gs" class="full" style="display:contents">
+        <div class="f"><label for="cv-userid">User ID <i>*</i></label><input id="cv-userid" inputmode="numeric" autocomplete="off" placeholder="Numeric account ID, e.g. 2000123456"><div class="em"></div></div>
+        <div class="f"><label for="cv-pass">Password <i>*</i></label><div class="pw"><input id="cv-pass" type="text" autocomplete="new-password"><button class="btn" type="button" data-peek="cv-pass">Show</button></div><div class="hint" id="cv-pass-h">Stored encrypted; never shown again after saving</div><div class="em"></div></div>
+      </div>
+      <div class="f full"><label for="cv-url">API endpoint <i>*</i></label><input id="cv-url" autocomplete="off"><div class="hint">Pre-filled with the provider's default; change only if the vendor gave a different URL</div><div class="em"></div></div>
+      <div class="sec">DLT registration</div>
+      <div class="f"><label for="cv-pe">Principal entity ID (PE ID) <i>*</i></label><input id="cv-pe" inputmode="numeric" autocomplete="off" placeholder="19-digit ID from the DLT portal"><div class="hint">The lender's entity ID on the DLT portal (Jio, Airtel, Vi, BSNL…)</div><div class="em"></div></div>
+      <div class="f"><label for="cv-sender">Default sender ID (header) <i>*</i></label><input id="cv-sender" maxlength="6" autocomplete="off" placeholder="6 letters, e.g. SMPLBK" style="text-transform:uppercase"><div class="hint">DLT-approved header; templates can override it</div><div class="em"></div></div>
+      <div class="sec">Delivery reports</div>
+      <div class="f full"><label for="cv-dlr">Delivery report (DLR) webhook URL</label><div class="ro"><input id="cv-dlr" readonly><button class="btn" type="button" id="cv-dlrcp">Copy</button></div><div class="hint">Add this URL in the vendor's panel so delivery status comes back to the platform</div></div>
+      <p class="note full" id="cv-tmsg" role="status" style="margin:0"></p>
+      <div class="full tools" style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn pri" type="submit" id="cvSub">Save integration</button><button class="btn" type="button" id="cvCancel">Cancel</button><button class="btn no" type="button" id="cvDel" hidden>Delete integration</button></div>
+    </form>
+  </div>
+</section>
+
+<section id="tab-ctpl" class="tab" hidden aria-label="DLT templates">
+  <div id="ctList" class="pane cmw">
+    <div class="ph"><h2>DLT templates</h2><button class="btn pri" type="button" id="ctNew">+ Add template</button></div>
+    <p class="note" style="margin:-6px 0 14px">Templates approved on the DLT portal and registered with the vendor. The text must match the approved template exactly; each {#var#} is filled from platform data.</p>
+    <div class="cmsteps"><span>1 · Vendor integration</span><span class="on">2 · DLT templates and events</span></div>
+    <div class="scroll"><table class="ut"><thead><tr><th>Template</th><th>DLT template ID</th><th>Integration</th><th>Sender ID</th><th>Category</th><th>Language</th><th>Trigger event</th><th>Status</th></tr></thead><tbody id="ctBody"></tbody></table></div>
+  </div>
+  <div id="ctForm" class="pane cmw" hidden>
+    <button class="btn" type="button" id="ctBack" style="margin-bottom:14px">← DLT templates</button>
+    <div class="ph"><h2 id="ctFT">Add template</h2></div>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start" class="ctgrid">
+    <form id="ctF" class="ufrm" novalidate style="max-width:none">
+      <div class="sec">Template</div>
+      <div class="f"><label for="ct-name">Template name <i>*</i></label><input id="ct-name" autocomplete="off" placeholder="e.g. Settlement approved – English"><div class="em"></div></div>
+      <div class="f"><label for="ct-vendor">Vendor integration <i>*</i></label><select id="ct-vendor"></select><div class="em"></div></div>
+      <div class="sec">DLT details</div>
+      <div class="f"><label for="ct-dlt">DLT template ID <i>*</i></label><input id="ct-dlt" inputmode="numeric" autocomplete="off" placeholder="19-digit ID from the DLT portal"><div class="em"></div></div>
+      <div class="f" id="ct-vtpl-f"><label for="ct-vtpl">MSG91 template ID <i>*</i></label><input id="ct-vtpl" autocomplete="off" placeholder="From MSG91 → SMS → Templates"><div class="hint">MSG91 sends by its own template (flow) ID, mapped to the DLT template ID</div><div class="em"></div></div>
+      <div class="f"><label for="ct-pe">Principal entity ID</label><input id="ct-pe" readonly style="background:var(--zone)"><div class="hint">From the vendor integration</div></div>
+      <div class="f"><label for="ct-sender">Sender ID (header) <i>*</i></label><input id="ct-sender" maxlength="6" autocomplete="off" style="text-transform:uppercase"><div class="hint">Must be linked to this template on the DLT portal</div><div class="em"></div></div>
+      <div class="f"><label for="ct-cat">Template category <i>*</i></label><select id="ct-cat"><option value="">Select</option><option>Transactional</option><option>Service Implicit</option><option>Service Explicit</option><option>Promotional</option></select><div class="hint">As registered on DLT. Settlement messages are usually Service Implicit</div><div class="em"></div></div>
+      <div class="f"><label for="ct-ctype">Content type</label><select id="ct-ctype"><option>Text</option><option>Unicode</option></select><div class="hint">Unicode for regional-language templates</div></div>
+      <div class="f"><label for="ct-lang">Language</label><select id="ct-lang"></select><div class="hint">Matched with the customer's PREFERRED_LANGUAGE</div></div>
+      <div class="f full"><label for="ct-body">Approved template text <i>*</i></label><textarea id="ct-body" placeholder="Dear {#var#}, your settlement for loan {#var#} is approved…"></textarea><div class="hint">Paste the text exactly as approved on DLT. Use {#var#} for each variable — each value can be up to 30 characters.</div><div class="em"></div></div>
+      <div class="sec">Variables</div>
+      <div class="f full"><div class="vmap" id="ct-vmap"></div><div class="em" id="ct-vmap-em"></div></div>
+      <div class="sec">Trigger</div>
+      <div class="f"><label for="ct-event">Send on event</label><select id="ct-event"><option value="">No event (not sent automatically)</option><option value="case_approved">Case approved</option></select><div class="hint">Sent to the customer's MOBILE_NUMBER when this event happens. If several templates use the same event, the one in the customer's PREFERRED_LANGUAGE is sent, otherwise English.</div></div>
+      <div class="f"><label for="ct-status">Status</label><select id="ct-status"><option>Active</option><option>Inactive</option></select></div>
+      <div class="full tools" style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn pri" type="submit">Save template</button><button class="btn" type="button" id="ctCancel">Cancel</button><button class="btn no" type="button" id="ctDel" hidden>Delete template</button></div>
+    </form>
+    <aside style="position:sticky;top:20px"><div class="cmhead">PREVIEW WITH SAMPLE CASE</div><div class="smsprev" id="ct-prev"></div><div class="smsmeta" id="ct-meta"></div><div id="ct-warn"></div></aside>
+    </div>
+  </div>
+</section>
+
+<section id="tab-clog" class="tab" hidden aria-label="Communication log">
+  <div class="pane cmw" style="max-width:1300px">
+    <div class="ph"><h2>Communication log</h2></div>
+    <p class="note" style="margin:-6px 0 14px">Every SMS the platform sent to a vendor. Select a row to see the exact text and the API request.</p>
+    <div class="scroll"><table class="ut"><thead><tr><th>Sent at</th><th>Event</th><th>Customer</th><th>Mobile</th><th>Template</th><th>Integration</th><th>Status</th></tr></thead><tbody id="clBody"></tbody></table></div>
+  </div>
+</section>
+
+<section id="tab-ledger" class="tab" hidden aria-label="Settlement ledger">
+<style>
+#lgList,#lgCase{border-left:0!important}
+.lsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:16px}
+.lsum div{background:var(--card);padding:12px 14px}.lsum b{display:block;font:600 20px "Space Grotesk"}.lsum span{font-size:13px;color:var(--mute)}
+.chipf{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;min-height:36px;font-size:14px}
+.chipf[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.st-unpaid{background:var(--zone);color:var(--mute);border:1px solid var(--line)}
+.st-partial{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.st-paid{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.src{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--zone);color:var(--co2);margin-left:8px;vertical-align:2px;font-weight:600}
+.lgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:20px;align-items:start}
+.lpanel{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--card)}
+.lpanel h3,.lsec h3{font-size:16px;margin:0 0 10px}
+.lstack>*+*{margin-top:16px}
+dl.facts{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}dl.facts dt{color:var(--mute);font-size:13.5px}dl.facts dd{margin:0;font-weight:500}
+.lbar{height:8px;border-radius:4px;background:var(--zone);border:1px solid var(--line);overflow:hidden;margin:12px 0 8px}.lbar i{display:block;height:100%;background:var(--ok)}.lbar.part i{background:var(--warn)}
+.ct tr.lgtot td{background:var(--zone);font-weight:600}
+.scrim{position:fixed;inset:0;background:rgba(10,13,24,.5);z-index:50;display:grid;place-items:center;padding:16px}
+.modal{background:var(--card);border:1px solid var(--line);border-radius:14px;width:100%;max-width:560px;max-height:calc(100vh - 32px);overflow:auto;padding:22px}
+.modal.lg{max-width:680px}
+.mform{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mform .wide{grid-column:1/-1}
+.mform label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+.mform input,.mform select{border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:16px;background:var(--card);min-height:44px;color:var(--ink)}
+.alloc{list-style:none;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--zone)}
+.alloc li{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-size:14px}.alloc li.case{border-top:1px solid var(--line);margin-top:4px;padding-top:8px;font-weight:600}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:60;font-size:14px}
+@media(max-width:860px){.lgrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.mform{grid-template-columns:minmax(0,1fr)}}
+</style>
+  <div id="lgList" class="pane" style="max-width:1300px;margin:0 auto">
+    <div class="ph"><div><h2>Settlement ledger</h2><p class="note" style="margin:4px 0 0">Settlements the customer has accepted, tracked until fully paid. Record payments to update instalments and status.</p></div><button class="btn pri" type="button" id="lgAdd">+ Add settlement case</button></div>
+    <div class="lsum" id="lgSum"></div>
+    <div class="ubar"><span id="lgChips" style="display:flex;gap:6px;flex-wrap:wrap"></span><div class="in"><input id="lgQ" type="search" placeholder="Search name or Loan ID" style="text-align:left" aria-label="Search ledger"></div></div>
+    <div class="scroll"><table class="ct" style="min-width:900px"><thead><tr><th>Customer</th><th>Loan ID</th><th class="r">Total outstanding</th><th class="r">Settlement</th><th class="r">Balance</th><th>Payment status</th><th></th></tr></thead><tbody id="lgBody"></tbody></table></div>
+  </div>
+  <div id="lgCase" class="pane" hidden style="max-width:1300px;margin:0 auto">
+    <button class="btn" type="button" id="lgBack" style="margin-bottom:14px">← Settlement ledger</button>
+    <div id="lgCaseBody"></div>
+  </div>
+  <div id="lgLayer"></div>
+</section>
+</div>
+</div>
+<script>
+{
+const SRC='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const pc=n=>(Math.round(n*100)/100).toLocaleString('en-IN')+'%';
+const num=v=>{const n=parseFloat(String(v).replace(/[,₹%\s]/g,''));return isFinite(n)?n:0};
+
+const VARS=['{{principal waiver}}','{{interest waiver}}','{{other charges}}'];
+const DESG=['ACM','ZCM','NCM','ED','CEO'];
+const SAMPLE=`SETTLEMENT APPROVAL POLICY  (sample — replace with your own)
+
+Rule 1 — Small waivers
+If {{principal waiver}} is up to ₹20,000 AND not above 10%, AND {{interest waiver}} is up to 25%, route to:
+  Level 1: ACM — any one ACM can approve.
+
+Rule 2 — Mid waivers
+If {{principal waiver}} is above ₹20,000 and up to ₹1,00,000, but not above 50%, route to:
+  Level 1: ACM — any one can approve.
+  Level 2: ZCM — any one can approve.
+
+Rule 3 — Large waivers
+If {{principal waiver}} is above ₹1,00,000 OR above 50%, route to:
+  Level 1: ZCM — any one can approve.
+  Level 2: NCM — any 2 NCMs must approve.
+  Level 3: ED — all EDs must approve.
+
+Rule 4 — Charges override
+If {{other charges}} waiver is above 75%, add ED as a final level (any one), unless ED is already in the route.
+
+Rule 5 — Full interest waiver
+If {{interest waiver}} is 100%, the last level is always CEO.
+
+Default: if no rule matches, route to ACM — any one can approve.`;
+
+$('vars').innerHTML=VARS.map(v=>`<button class="chip" type="button" data-t="${esc(v)}">${esc(v)}</button>`).join('');
+$('desg').innerHTML=DESG.map(v=>`<button class="chip" type="button" data-t="${esc(v)}" style="font-weight:600">${esc(v)}</button>`).join('');
+const insertAt=t=>{const s=ta.selectionStart,en=ta.selectionEnd;ta.value=ta.value.slice(0,s)+t+ta.value.slice(en);ta.focus();ta.selectionStart=ta.selectionEnd=s+t.length;ta.dispatchEvent(new Event('input'))};
+['vars','desg'].forEach(id=>$(id).addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)insertAt(b.dataset.t)}));
+
+let state={policy:'',savedAt:''};
+try{state=JSON.parse($('state').textContent)}catch(e){}
+let draft=null;try{draft=localStorage.getItem('sac-draft2')}catch(e){}
+const ta=$('policy');
+ta.value=draft||state.policy||SAMPLE;
+const meta=()=>{$('charCount').textContent=ta.value.length.toLocaleString('en-IN')+' characters';
+ const dirty=ta.value!==(state.policy||'');
+ $('saveState').textContent=state.savedAt?(dirty?'Unsaved changes · last saved '+state.savedAt:'Saved '+state.savedAt):(dirty?'Unsaved — press Save policy to keep it':'Not saved yet')};
+meta();
+ta.addEventListener('input',()=>{try{localStorage.setItem('sac-draft2',ta.value)}catch(e){}meta()});
+
+$('resetBtn').addEventListener('click',()=>{if(ta.value!==SAMPLE&&!resetArm){resetArm=true;$('resetBtn').textContent='Replace current text?';setTimeout(()=>{resetArm=false;$('resetBtn').textContent='Load sample'},3000);return}
+ resetArm=false;$('resetBtn').textContent='Load sample';ta.value=SAMPLE;ta.dispatchEvent(new Event('input'))});
+let resetArm=false;
+
+// save via artifact capability
+let art=null;__cu('artifact').then(a=>{art=a});
+$('saveBtn').addEventListener('click',async()=>{
+ const b=$('saveBtn');
+ if(!art){$('saveState').textContent='Saving isn\'t available in this view — your draft is kept in this browser.';return}
+ const d=new Date(),stamp=d.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+', '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
+ const json=JSON.stringify({policy:ta.value,savedAt:stamp}).replace(/</g,'\\u003c');
+ let html=SRC.replace(/(<script type="application\/json" id="state">)[\s\S]*?(<\/script>)/,(m,a,c)=>a+json+c).replace(/<html([^>]*?)\sdata-theme="[^"]*"/,'<html$1');
+ b.disabled=true;b.textContent='Saving…';
+ try{try{localStorage.removeItem('sac-draft2')}catch(e){}await art.publish(html)}
+ catch(e){b.disabled=false;b.textContent='Save policy';$('saveState').textContent=(e&&(e.code==='not_granted'||e.code==='not_writer'))?'You can view this canvas but not save to it — your draft stays in this browser.':'Couldn\'t save — try again.';try{localStorage.setItem('sac-draft2',ta.value)}catch(_){}}
+});
+
+// waiver inputs
+const VMAP={principal:'principal waiver',interest:'interest waiver',charges:'other charges'};
+const val=id=>{const v=$(id).value.trim();return v===''?null:num(v)};
+const PRIORITY=['principal','interest','charges'];
+const r2=n=>Math.round(n*100)/100;
+
+// evaluate with Claude
+let sample=null;__cu('sample').then(s=>{sample=s;if(document.getElementById('m-appr'))mRecalc()});
+function prompt(pol,f,ref){return `You are a settlement approval routing engine for an Indian NBFC/bank. Read the POLICY (written in plain language by an operations user) and decide the approval route for the CASE.
+
+Rules for you:
+- The only case variables are {{principal waiver}}, {{interest waiver}} and {{other charges}}. Each comes with the outstanding amount (₹), the waiver amount (₹) and the waiver % of that outstanding; null means not provided. "Total principal" or "principal outstanding" in the policy means principal outstanding_inr. If a rule needs a value that is null, do not assume it — treat that condition as not met and list it under ambiguities.
+- PRIORITY: the case has already been resolved to ONE governing variable, the only one given in CASE (principal waiver beats interest waiver, which beats other charges). Apply ONLY the policy rules written for that variable. Ignore every rule, condition or level that is about any other variable, even if the policy combines them. If the policy has no rule for the governing variable, use the default if one exists, otherwise return total_approval_levels 0 and say so under ambiguities.
+- The only designations are ACM, ZCM, NCM, ED and CEO. Use exactly these codes in "designation"; put any person's name in named_approvers. If the policy mentions another role, list it under ambiguities.
+- Apply every rule whose conditions the case meets. Conditions may combine amount (₹) and percentage limits, AND/OR, "up to" (inclusive), "above" (exclusive), "not above" (inclusive cap).
+- If several rules match, combine their levels in the order the policy implies (e.g. "add a final level"); do not duplicate the same approver at two levels unless the policy requires it.
+- A level can contain one or more designations. For each level set approval_type: "AND" (every designation listed in the level must approve) or "OR" (approval from any one of the listed designations is enough). If a level has a single designation, use "AND". If the policy doesn't say, use "OR" and list it under ambiguities. If the policy asks for something AND/OR cannot express (e.g. "any 2 of 3"), use "AND" and list it under ambiguities.
+- If the policy says designations approve "one after another" / "one after the other" / in sequence, put each designation in its own level in that order. If it says "both"/"all" without sequence, put them in the same level with "AND". "Either"/"any one" → same level with "OR".
+- Levels are sequential: level 1 approves first, then level 2, and so on.
+- If no rule matches and there is a default, use it. If nothing applies, return total_levels 0 and explain.
+- Be literal; do not invent approvers that are not in the policy.
+
+POLICY:
+"""
+${pol}
+"""
+
+CASE${ref?' ('+ref+')':''} — all amounts in INR:
+${JSON.stringify(f,null,1)}
+
+Return ONLY JSON in this exact shape (no markdown):
+{"total_approval_levels":number,
+ "approval_levels":[{"level":number,
+   "designations":[string],
+   "named_approvers":[string],
+   "approval_type":"AND"|"OR"}],
+ "ambiguities":[string]}`}
+
+async function ask(p){
+ try{const v=await sample.json(p,{modelTier:'default'});if(v&&typeof v==='object')return v}catch(e){if(e&&(e.code==='not_granted'||e.code==='rate_limited'))throw e}
+ const r=await sample(p,{modelTier:'default'});const t=r.text||'';const m=t.match(/\{[\s\S]*\}/);if(!m)throw{message:'No result returned'};return JSON.parse(m[0])}
+
+// ================= Settlement case management =================
+// ---- Settlement eligible cases: every column of that upload. [key, column, type, section, required]
+// Types: t text · n amount ₹ · i whole number · f decimal · d date · m mobile · e email · p pincode · b Y/N · u link
+const LF=[
+ ['id','CLIENT_LOAN_ID','t','loan',1],
+ ['loan_amount','LOAN_AMOUNT','n','loan'],
+ ['emi_amount','EMI_AMOUNT','n','loan'],
+ ['product','PRODUCT','t','loan',1],
+ ['sub_product','SUB_PRODUCT','t','loan'],
+ ['number_of_paid_installments','NUMBER_OF_PAID_INSTALLMENTS','i','loan'],
+ ['earliest_unpaid_emi_date','EARLIEST_UNPAID_EMI_DATE','d','loan'],
+ ['total_due','TOTAL_DUE','n','dues'],
+ ['total_principal_due','TOTAL_PRINCIPAL_DUE','n','dues'],
+ ['i','TOTAL_INTEREST_DUE','n','dues',1],
+ ['d','TOTAL_FEES_DUE','n','dues',1],
+ ['current_dpd','CURRENT_DPD','i','loan',1],
+ ['customer_id','CUSTOMER_ID','t','cust'],
+ ['name','CUSTOMER_NAME','t','cust',1],
+ ['first_name','FIRST_NAME','t','cust'],
+ ['middle_name','MIDDLE_NAME','t','cust'],
+ ['last_name','LAST_NAME','t','cust'],
+ ['mobile','MOBILE_NUMBER','m','cust',1],
+ ['email','EMAIL','e','cust'],
+ ['preferred_language','PREFERRED_LANGUAGE','t','cust'],
+ ['client_address_id','client_address_id','t','addr'],
+ ['line_1','LINE_1','t','addr'],
+ ['line_2','LINE_2','t','addr'],
+ ['line_3','LINE_3','t','addr'],
+ ['landmark','LANDMARK','t','addr'],
+ ['pincode','PINCODE','p','addr'],
+ ['city','CITY','t','addr'],
+ ['state','STATE','t','addr'],
+ ['financier_id','FINANCIER_ID','t','loan'],
+ ['payment_link','PAYMENT_LINK','u','loan'],
+ ['p','TOTAL_PRINCIPAL_OUTSTANDING','n','dues',1],
+ ['foreclosure_amount','FORECLOSURE_AMOUNT','n','dues'],
+ ['collectable_emi_amount','COLLECTABLE_EMI_AMOUNT','n','dues'],
+ ['no_of_installments','NO_OF_INSTALLMENTS','i','loan'],
+ ['is_npa','IS_NPA','b','loan'],
+ ['no_of_emis_paid','NO_OF_EMIS_PAID','i','loan'],
+ ['no_of_emis_unpaid','NO_OF_EMIS_UNPAID','i','loan'],
+ ['upcoming_emi_amount','upcoming_emi_amount','n','dues'],
+ ['overdue_emi_amount','overdue_emi_amount','n','dues'],
+ ['overdue_accrued_interest','overdue_accrued_interest','n','dues'],
+ ['overdue_charges','overdue_charges','n','dues'],
+ ['no_of_emis_overdue','no_of_emis_overdue','i','loan'],
+ ['latest_payment_date','latest_payment_date','d','loan'],
+ ['total_outstanding','total_outstanding','n','dues']
+];
+const LSEC={loan:'Loan',dues:'Dues & outstanding',cust:'Customer',addr:'Address'};
+const LFK=Object.fromEntries(LF.map(f=>[f[0],f]));
+
+// Sample loans. Schedule figures are derived from amount, tenure and rate so they stay consistent.
+const TODAY_ISO='2026-12-17';
+const addM=(iso,k)=>{const [y,m,d]=iso.split('-').map(Number);return new Date(Date.UTC(y,m-1+k,d)).toISOString().slice(0,10)};
+function mkLoan(o){const r=o.rate/1200,n=o.tenure,emi=Math.round(o.amt*r*Math.pow(1+r,n)/(Math.pow(1+r,n)-1));
+ let due=0;while(due<n&&addM(o.first,due)<=TODAY_ISO)due++;
+ const ov=o.dpd>0?Math.min(due,Math.ceil(o.dpd/30)):0,paid=due-ov,ovAmt=ov*emi,[fn,mn,ln]=o.names;
+ const dpd=ov?Math.round((Date.parse(TODAY_ISO)-Date.parse(addM(o.first,paid)))/864e5):0;
+ return {id:o.id,name:o.name,product:o.product,sub_product:o.sub,p:o.p,i:o.i,d:o.d,
+  loan_amount:o.amt,tenure:n,installment_frequency:'Monthly',interest_rate:o.rate,emi_amount:emi,
+  due_date:addM(o.first,due),first_emi_date:o.first,last_emi_date:addM(o.first,n-1),
+  number_of_paid_installments:paid,no_of_emis_paid:paid,no_of_installments:n,no_of_emis_unpaid:n-paid,no_of_emis_overdue:ov,
+  earliest_unpaid_emi_date:ov?addM(o.first,paid):'',latest_payment_date:paid?addM(addM(o.first,paid-1),0).slice(0,8)+String(Math.min(28,Number(o.first.slice(8))+2)).padStart(2,'0'):'',
+  current_dpd:dpd,is_npa:dpd>90?'Y':'N',
+  total_due:ovAmt+o.d,total_principal_due:Math.round(ovAmt*.7),overdue_emi_amount:ovAmt,overdue_accrued_interest:Math.round(o.i*.12),overdue_charges:o.d,
+  upcoming_emi_amount:emi,collectable_emi_amount:ovAmt+emi,total_outstanding:o.p+o.i+o.d,foreclosure_amount:o.p+o.i+o.d+Math.round(o.p*.03),
+  customer_id:o.cid,first_name:fn,middle_name:mn,last_name:ln,mobile:o.mobile,email:o.email,preferred_language:o.lang,
+  preferred_language_dc:o.lang,preferred_language_tc:o.tc||o.lang,push_notification_identifier:'fcm_'+o.cid.toLowerCase().replace(/-/g,'')+'_a7f2',
+  client_address_id:'ADR-'+o.cid.slice(4),line_1:o.adr[0],line_2:o.adr[1],line_3:o.adr[2],landmark:o.adr[3],pincode:o.adr[4],city:o.adr[5],state:o.adr[6],lat:o.ll[0],long:o.ll[1],
+  financier_id:'AUSFB',payment_link:'https://pay.example/p/'+o.id.replace(/[^A-Z0-9]/g,'').slice(-8).toLowerCase(),
+  branch:o.org[0],area:o.org[1],zone:o.org[2],region:o.org[3],
+  }}
+const pickLF=o=>Object.fromEntries(LF.map(f=>[f[0],o[f[0]]??'']));
+const LOAN_SEED=[
+ mkLoan({id:'UVL-2024-018742',name:'Ramesh Kumar Yadav',names:['Ramesh','Kumar','Yadav'],product:'Used Vehicle Loan',sub:'Used Car',amt:425000,tenure:48,rate:15.5,first:'2024-03-05',dpd:124,p:185000,i:42500,d:12800,
+  cid:'CUS-100482',mobile:'9829012345',email:'ramesh.yadav82@gmail.com',lang:'Hindi',adr:['Plot 42, Shanti Nagar','Gopalpura Bypass Road','','Opp. Shiv Mandir','302018','Jaipur','Rajasthan'],ll:[26.8505,75.7838],
+  org:['Malviya Nagar, Jaipur','Jaipur East','Rajasthan','North'],}),
+ mkLoan({id:'TWL-2023-004519',name:'Sunita Devi Sharma',names:['Sunita','Devi','Sharma'],product:'Two Wheeler Loan',sub:'Scooter',amt:98000,tenure:36,rate:18,first:'2024-09-10',dpd:67,p:48200,i:9600,d:4350,
+  cid:'CUS-100917',mobile:'9893045571',email:'sunita.sharma.ind@gmail.com',lang:'Hindi',adr:['24-B, Scheme No. 54','Vijay Nagar','','Near C21 Mall','452010','Indore','Madhya Pradesh'],ll:[22.7533,75.8937],
+  org:['Vijay Nagar, Indore','Indore Central','Madhya Pradesh','Central'],}),
+ mkLoan({id:'CVL-2022-031105',name:'Irfan Ahmed Shaikh',names:['Irfan','Ahmed','Shaikh'],product:'Commercial Vehicle Loan',sub:'Heavy Commercial Vehicle',amt:1850000,tenure:72,rate:12.75,first:'2022-06-15',dpd:96,p:612000,i:138400,d:56750,
+  cid:'CUS-101233',mobile:'9822516690',email:'irfan.shaikh.transport@gmail.com',lang:'Marathi',tc:'Hindi',adr:['Shop 3, Sai Complex','Solapur Road, Hadapsar','','Near Magarpatta Gate 1','411028','Pune','Maharashtra'],ll:[18.5089,73.9260],
+  org:['Hadapsar, Pune','Pune West','Maharashtra','West'],}),
+ mkLoan({id:'MSME-2023-007781',name:'Lakshmi Narayanan Traders',names:['Lakshmi','','Narayanan'],product:'MSME Business Loan',sub:'Loan Against Property',amt:1500000,tenure:84,rate:13.25,first:'2023-05-07',dpd:152,p:920000,i:211000,d:74300,
+  cid:'CUS-100355',mobile:'9443127788',email:'accounts@example.in',lang:'Tamil',tc:'English',adr:['Door No. 14/2, Thiruvenkatasamy Road West','R.S. Puram','','Near Kikani School','641002','Coimbatore','Tamil Nadu'],ll:[11.0081,76.9513],
+  org:['RS Puram, Coimbatore','Coimbatore','Tamil Nadu','South'],}),
+ mkLoan({id:'PL-2024-022963',name:'Arjun Singh Rathore',names:['Arjun','Singh','Rathore'],product:'Personal Loan',sub:'Salaried',amt:200000,tenure:36,rate:16,first:'2024-04-03',dpd:45,p:96500,i:18700,d:7900,
+  cid:'CUS-102044',mobile:'9935078812',email:'arjun.rathore@outlook.com',lang:'Hindi',tc:'English',adr:['B-12, Sector H','Aliganj','','Near Kapoorthala Crossing','226024','Lucknow','Uttar Pradesh'],ll:[26.8851,80.9431],
+  org:['Aliganj, Lucknow','Lucknow North','Uttar Pradesh','North']}),
+ mkLoan({id:'HL-2021-001348',name:'Kavita Prakash Joshi',names:['Kavita','Prakash','Joshi'],product:'Home Loan',sub:'Home Purchase',amt:2400000,tenure:180,rate:9.1,first:'2021-08-01',dpd:210,p:1450000,i:286000,d:38500,
+  cid:'CUS-100067',mobile:'9824033561',email:'kavita.joshi.ahd@gmail.com',lang:'Gujarati',tc:'Hindi',adr:['A-602, Sundarvan Apartments','Navrangpura','','Near Swastik Cross Roads','380009','Ahmedabad','Gujarat'],ll:[23.0365,72.5611],
+  org:['Navrangpura, Ahmedabad','Ahmedabad West','Gujarat','West'],})
+];
+LOAN_SEED.forEach((l,k)=>{LOAN_SEED[k]=pickLF(l)});
+let LOANS=null;try{LOANS=JSON.parse(localStorage.getItem('sac-loans')||'null')}catch(e){}
+if(!Array.isArray(LOANS)||!LOANS.length)LOANS=LOAN_SEED.map(l=>({...l}));
+// Loans saved by earlier versions of the prototype pick up the sample details for the same Loan ID.
+LOANS=LOANS.map(l=>{const s=LOAN_SEED.find(x=>x.id===l.id);return s&&l.mobile===undefined?{...s,...l}:l});
+// Sample links from earlier versions were longer than a DLT variable allows.
+LOANS.forEach(l=>{if(/^https:\/\/pay\.samplebank\.in\/l\//.test(l.payment_link||''))l.payment_link='https://pay.example/p/'+l.payment_link.split('/').pop()});
+const saveLoans=()=>{try{localStorage.setItem('sac-loans',JSON.stringify(LOANS))}catch(e){}};
+const COMP=[{k:'principal',f:'p',label:'Principal'},{k:'interest',f:'i',label:'Interest'},{k:'charges',f:'d',label:'Total dues (other charges)'}];
+const now=()=>{const d=new Date();return d.toLocaleDateString('en-IN',{day:'numeric',month:'short'})+', '+d.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})};
+const totOf=L=>L.p+L.i+L.d;
+// Everything from the Settlement eligible cases upload, grouped like the template, with readable labels.
+const ULBL={id:'Loan ID',name:'Customer name',p:'Principal outstanding',i:'Interest due',d:'Fees due',total_due:'Total due',total_principal_due:'Principal due',
+ emi_amount:'EMI amount',no_of_installments:'Number of instalments',number_of_paid_installments:'Paid instalments',no_of_emis_paid:'EMIs paid',no_of_emis_unpaid:'EMIs unpaid',
+ no_of_emis_overdue:'EMIs overdue',earliest_unpaid_emi_date:'Earliest unpaid EMI date',current_dpd:'Current DPD',is_npa:'NPA',financier_id:'Financier ID',
+ customer_id:'Customer ID',client_address_id:'Address ID',mobile:'Mobile number',upcoming_emi_amount:'Upcoming EMI amount',overdue_emi_amount:'Overdue EMI amount',
+ collectable_emi_amount:'Collectable EMI amount',line_1:'Address line 1',line_2:'Address line 2',line_3:'Address line 3'};
+const uLbl=k=>ULBL[k]||(k.charAt(0).toUpperCase()+k.slice(1).replace(/_/g,' '));
+function uVal(f,v){if(v===''||v==null)return '—';const t=f[2];
+ if(t==='n')return esc(inr(v));if(t==='d')return esc(fmtD(v));if(t==='b')return v==='Y'?'Yes':'No';
+ if(t==='u')return `<a href="${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;return esc(v)}
+function uploadData(L,open){const filled=LF.filter(f=>L[f[0]]!==''&&L[f[0]]!=null).length;
+ return `<details class="udata"${open?' open':''}><summary>Loan data from the Settlement eligible cases upload <span class="note">${filled} of ${LF.length} fields filled</span></summary>
+ ${Object.keys(LSEC).map(sec=>`<h4>${esc(LSEC[sec])}</h4><dl class="kv">${LF.filter(f=>f[3]===sec).map(f=>`<div><dt title="Upload column: ${esc(f[1])}">${esc(uLbl(f[0]))}</dt><dd>${uVal(f,L[f[0]])}</dd></div>`).join('')}</dl>`).join('')}</details>`}
+// Loan facts shown on the settlement offer and case, taken from the Settlement eligible cases upload.
+const loanKV=L=>[['Customer name',L.name],['Loan ID',L.id],['Customer ID',L.customer_id],['Product',L.product],['Sub product',L.sub_product],['Mobile number',L.mobile],
+ ['City',L.city],['State',L.state],['Current DPD',L.current_dpd===''||L.current_dpd==null?'':String(L.current_dpd)],['NPA',L.is_npa==='Y'?'Yes':L.is_npa==='N'?'No':''],
+ ['EMIs overdue',L.no_of_emis_overdue===''||L.no_of_emis_overdue==null?'':String(L.no_of_emis_overdue)],['Foreclosure amount',L.foreclosure_amount?inr(L.foreclosure_amount):'']];
+
+function seedCases(){const t='9 Dec, 10:15 am';
+ const mk=(seq,L,w,levels,cur,hist,plan)=>{const comps={};let tw=0;COMP.forEach(c=>{const a=w[c.k]||0;tw+=a;comps[c.k]={o:L[c.f],a,p:L[c.f]?r2(a/L[c.f]*100):0}});
+  return {id:'STL-'+String(seq).padStart(5,'0'),loan:L,comps,tot:totOf(L),tw,fs:totOf(L)-tw,docs:[{name:'Customer_settlement_request.pdf',size:182000}],remark:'Customer has lost regular income; requesting one-time settlement.',gov:COMP.find(c=>(w[c.k]||0)>0).k,levels:levels.map(l=>({...l,approved:[]})),cur,status:'Pending',created:t,history:hist||[{at:t,who:'Maker',act:'Submitted for approval'}],sample:true,plan}};
+ return [
+  mk(2,LOAN_SEED[1],{principal:8000,interest:2400,charges:4350},[{level:1,designations:['ACM'],approval_type:'AND'},{level:2,designations:['ZCM'],approval_type:'AND'}],0,null,{type:'single',emis:[{amount:47400,due:'2027-01-10'}]}),
+  mk(1,LOAN_SEED[4],{interest:11000,charges:7900},[{level:1,designations:['ED'],approval_type:'AND'},{level:2,designations:['NCM'],approval_type:'AND'}],0,null,{type:'multi',emis:[{amount:52100,due:'2027-01-05'},{amount:52100,due:'2027-02-05'}]})
+ ]}
+let cases=null;try{cases=JSON.parse(localStorage.getItem('sac-cases')||'null')}catch(e){}
+if(Array.isArray(cases))cases.forEach(c=>{if(c.status==='Approved')c.status='Consent'});
+if(!Array.isArray(cases))cases=seedCases();
+const saveCases=()=>{try{localStorage.setItem('sac-cases',JSON.stringify(cases))}catch(e){}};
+const nextSeq=()=>cases.reduce((m,c)=>Math.max(m,parseInt(String(c.id).slice(4))||0),0)+1;
+
+// ---- tabs
+const TABS=['policy','maker','users','data','ledger','cvend','ctpl','clog'];
+let subTab='cases';
+function showTab(){let h=(location.hash||'').slice(1);if(h==='approver'){h='maker';subTab='appr'}const t=TABS.includes(h)?h:'maker';
+ TABS.forEach(x=>{$('tab-'+x).hidden=x!==t;$('tb-'+x).setAttribute('aria-selected',String(x===t))});
+ const inS=['policy','maker','ledger'].includes(t);$('ghS').classList.toggle('on',inS);if(inS)setGroup(true);
+ const inC=['cvend','ctpl','clog'].includes(t);$('ghC').classList.toggle('on',inC);if(inC)setGroupC(true);
+ if(t==='cvend')renderCV();if(t==='ctpl')renderCT();if(t==='clog')renderCL();
+ if(t==='maker')showList();if(t==='data')renderData();if(t==='ledger'){lgView.id=null;renderLedger()}if(t==='users'){if($('uList').hidden&&$('uView').hidden&&$('uForm').hidden)showU('uList');renderUsers()}}
+window.addEventListener('hashchange',showTab);
+function setGroup(open){$('grpSItems').hidden=!open;$('ghS').setAttribute('aria-expanded',String(open))}
+$('ghS').addEventListener('click',()=>setGroup($('grpSItems').hidden));
+function setGroupC(open){$('grpCItems').hidden=!open;$('ghC').setAttribute('aria-expanded',String(open))}
+$('ghC').addEventListener('click',()=>setGroupC($('grpCItems').hidden));
+document.querySelector('.nav').addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&a.getAttribute('href')===location.hash)showTab()});
+function updateBadge(){const n=isMaker()?cases.filter(c=>c.status==='Rework'||c.status==='Consent').length:pendingFor(meDes()).length;['pendBadge','pendBadge2'].forEach(id=>{$(id).textContent=n||'';$(id).hidden=!n})}
+
+// ---- maker
+let selLoan=LOANS[0].id,mDocs=[],mBusy=false;
+const latestCase=id=>cases.find(c=>c.loan.id===id);
+function renderAccs(){const q=$('accQ').value.trim().toLowerCase();
+ const list=LOANS.filter(l=>!q||l.name.toLowerCase().includes(q)||l.id.toLowerCase().includes(q));
+ $('accBody').innerHTML=list.map(l=>{const c=latestCase(l.id),open=c&&!['CustRejected','Rejected'].includes(c.status);return `<tr data-id="${esc(l.id)}" class="${open?'dis':''}"><td><b>${esc(l.name)}</b></td><td style="white-space:nowrap">${esc(l.id)}</td><td>${esc(l.product)}</td><td>${esc(l.city||l.branch||'—')}</td><td class="r">${inr(totOf(l))}</td><td class="r">${open?`<button type="button" class="lnk" data-case="${esc(c.id)}">${esc(c.id)} · ${esc(stLabel(c))}</button>`:'<button type="button" class="btn pri" style="min-height:36px;padding:6px 14px">Select</button>'}</td></tr>`}).join('')||'<tr><td colspan="6" class="note">No matching loans. Upload loans in Data management.</td></tr>'}
+$('accQ').addEventListener('input',renderAccs);
+$('accBody').addEventListener('click',e=>{const cb=e.target.closest('[data-case]');if(cb)return openCase(cb.dataset.case);const tr=e.target.closest('tr[data-id]');if(tr&&!tr.classList.contains('dis'))openForm(tr.dataset.id,null)});
+let mEdit=null,mPlan={type:'single',emis:[{amount:'',due:''}]};
+const isoOf=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const todayISO=()=>isoOf(new Date());
+const addDaysISO=n=>{const d=new Date();d.setDate(d.getDate()+n);return isoOf(d)};
+const MON3=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtD=iso=>{if(!iso)return '—';const [y,m,d]=iso.split('-').map(Number);return d+' '+MON3[m-1]+' '+y};
+const curFS=()=>{const L=LOANS.find(l=>l.id===selLoan);if(!L)return 0;const f=mFig();let tw=0;COMP.forEach(c=>tw+=f[c.k].a);return totOf(L)-tw};
+function renderPlan(){const el=$('m-plan');if(!el)return;document.querySelectorAll('input[name=ptype]').forEach(r=>r.checked=r.value===mPlan.type);
+ if(mPlan.type==='single'){el.innerHTML=`<label for="m-sdue" style="font-size:13px;color:var(--mute)">Payment due date <span class="err">*</span></label><input type="date" id="m-sdue" class="pdate" min="${todayISO()}" value="${esc(mPlan.emis[0].due||'')}"><div class="ptot note" id="m-ptot"></div>`;
+  $('m-sdue').addEventListener('input',e=>{mPlan.emis[0].due=e.target.value;planTot()})}
+ else{el.innerHTML=mPlan.emis.map((e,i)=>`<div class="emi"><span class="no">EMI ${i+1}</span><label>Amount (₹)<input data-i="${i}" data-k="amount" inputmode="numeric" value="${esc(e.amount)}"></label><label>Due date<input type="date" data-i="${i}" data-k="due" min="${todayISO()}" value="${esc(e.due)}"></label><button type="button" class="btn" data-rm="${i}" ${mPlan.emis.length<=2?'disabled':''} aria-label="Remove EMI ${i+1}">Remove</button></div>`).join('')+
+  `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${mPlan.emis.length<3?'<button type="button" class="btn" id="m-addemi">+ Add EMI</button>':'<span class="note">Maximum 3 EMIs</span>'}<span class="ptot" id="m-ptot"></span></div>`;
+  el.querySelectorAll('input[data-i]').forEach(inp=>inp.addEventListener('input',()=>{mPlan.emis[+inp.dataset.i][inp.dataset.k]=inp.dataset.k==='amount'?inp.value.replace(/[^\d.]/g,''):inp.value;if(inp.dataset.k==='amount')inp.value=mPlan.emis[+inp.dataset.i].amount;planTot()}));
+  el.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{mPlan.emis.splice(+b.dataset.rm,1);renderPlan()}));
+  const ab=$('m-addemi');if(ab)ab.addEventListener('click',()=>{const used=mPlan.emis.reduce((a,x)=>a+(Number(x.amount)||0),0),left=Math.max(0,Math.round(curFS()-used)),last=mPlan.emis[mPlan.emis.length-1];
+   let due='';if(last&&last.due){const d=new Date(last.due+'T00:00');d.setMonth(d.getMonth()+1);due=isoOf(d)}mPlan.emis.push({amount:left?String(left):'',due});renderPlan()})}
+ planTot()}
+function planTot(){const el=$('m-ptot');if(!el)return;if($('m-msg'))$('m-msg').textContent='';const fs=Math.round(curFS());
+ if(mPlan.type==='single'){el.innerHTML=`Customer pays the full settlement of <b>${inr(fs)}</b> in one payment.`;return}
+ const sum=mPlan.emis.reduce((a,x)=>a+(Number(x.amount)||0),0),d=fs-sum;
+ el.innerHTML=`EMIs total <b>${inr(sum)}</b> of ${inr(fs)} — `+(Math.abs(d)<1?'<span style="color:var(--ok)">matches the settlement amount</span>':d>0?`<span class="err">${inr(d)} still to allocate</span>`:`<span class="err">${inr(-d)} more than the settlement amount</span>`)}
+function planErr(fs){const t=todayISO();
+ if(mPlan.type==='single'){const d=mPlan.emis[0].due;if(!d)return 'Enter the payment due date.';if(d<t)return 'The due date can\'t be in the past.';return ''}
+ const E=mPlan.emis;if(E.length<2)return 'Multishot needs at least 2 EMIs.';if(E.length>3)return 'A maximum of 3 EMIs is allowed.';
+ for(let i=0;i<E.length;i++){if(!(Number(E[i].amount)>0)||!E[i].due)return `EMI ${i+1} needs an amount and a due date.`;if(E[i].due<t)return `EMI ${i+1} due date can't be in the past.`;if(i&&E[i].due<=E[i-1].due)return `EMI ${i+1} must be due after EMI ${i}.`}
+ const sum=E.reduce((a,x)=>a+Number(x.amount),0);if(Math.abs(sum-fs)>=1)return `EMIs add up to ${inr(sum)} — they must equal the settlement amount of ${inr(fs)}.`;return ''}
+const planOut=fs=>mPlan.type==='single'?{type:'single',emis:[{amount:Math.round(fs),due:mPlan.emis[0].due}]}:{type:'multi',emis:mPlan.emis.map(e=>({amount:Number(e.amount),due:e.due}))};
+function planHtml(p){if(!p||!p.emis)return '<p class="note" style="margin:0">Not captured</p>';
+ return `<p style="margin:0 0 6px"><b>${p.type==='single'?'Single shot':'Multishot · '+p.emis.length+' EMIs'}</b></p><table class="st mini"><thead><tr><th>${p.type==='single'?'Payment':'EMI'}</th><th>Due date</th><th class="r">Amount</th></tr></thead><tbody>${p.emis.map((e,i)=>`<tr><td>${p.type==='single'?'Full payment':'EMI '+(i+1)}</td><td>${fmtD(e.due)}</td><td class="r">${inr(e.amount)}</td></tr>`).join('')}</tbody></table>`}
+const planShort=p=>!p||!p.emis?'':p.type==='single'?'single shot by '+fmtD(p.emis[0].due):p.emis.length+' EMIs from '+fmtD(p.emis[0].due);
+const showMk=w=>{['mkList','mkDetail','mkCase','mkPick'].forEach(x=>$(x).hidden=x!==w);window.scrollTo(0,0)};
+function openLoan(id){const c=latestCase(id);if(c&&c.status!=='Rejected')return openCase(c.id);openForm(id,null)}
+function openForm(id,caseId){selLoan=id;mEdit=caseId;const c=caseId&&cases.find(x=>x.id===caseId);mPlan=c&&c.plan?JSON.parse(JSON.stringify(c.plan)):{type:'single',emis:[{amount:'',due:''}]};mPlan.emis.forEach(e=>e.amount=String(e.amount));mDocs=c?c.docs.slice():[];mRoute=null;showMk('mkDetail');renderMaker();
+ if(c){COMP.forEach(k=>{const a=c.comps[k.k].a;if(a){$('m-'+k.k+'-a').value=a;$('m-'+k.k+'-p').value=r2(a/c.comps[k.k].o*100)}});$('m-rem').value=c.remark||'';renderDocs();mRecalc()}}
+function showList(){mEdit=null;showMk('mkList');setSub(subTab)}
+function setSub(t){const mk=isMaker();t=mk?'cases':'appr';subTab=t;$('stCases').hidden=!mk;$('stAppr').hidden=mk;$('mkNew').hidden=!mk;$('stCases').setAttribute('aria-selected',String(t==='cases'));$('stAppr').setAttribute('aria-selected',String(t==='appr'));$('pCases').hidden=t!=='cases';$('pAppr').hidden=t!=='appr';if(t==='appr')renderApprover();else renderSubs();updateBadge()}
+$('stCases').addEventListener('click',()=>setSub('cases'));$('stAppr').addEventListener('click',()=>setSub('appr'));
+$('mkNew').addEventListener('click',()=>{$('accQ').value='';renderAccs();showMk('mkPick')});
+$('mkPBack').addEventListener('click',showList);
+$('mkCBack').addEventListener('click',showList);
+const evKind=h=>h.kind||(/customer consent/i.test(h.act)?'consent':/^Resubmitted/.test(h.act)?'resubmitted':/^Submitted/.test(h.act)?'created':/^Approved at/.test(h.act)?'approved':/rework/i.test(h.act)?'rework':/^Moved to/.test(h.act)?'moved':/^Settlement approved/.test(h.act)?'final':/^Rejected/.test(h.act)?'rejected':'info');
+function trackHtml(c){const lvTxt=l=>l.designations.join(' '+l.approval_type+' ');
+ const items=c.history.map(h=>{const k=evKind(h),lv=(h.act.match(/L(\d+)/)||[])[1];
+  const T={created:['t-done','Case created','by '+(h.by||'Maker')],resubmitted:['t-done','Resubmitted after rework','by '+(h.by||'Maker')],approved:['t-done','Approved by '+(h.by?h.by+' ('+h.who+')':h.who),'Level '+lv],rework:['t-rework','Sent for rework by '+(h.by?h.by+' ('+h.who+')':h.who),'Level '+lv],consent:['t-done','Sent for customer consent',''],cust_ok:['t-done','Customer accepted the offer',h.by?'recorded by '+h.by:''],cust_no:['t-rework','Customer rejected the offer',h.by?'recorded by '+h.by:''],moved:['t-info',h.act.replace(' — ',': '),''],final:['t-done','Settlement approved','All levels complete'],rejected:['t-rework','Rejected by '+h.who,'Level '+lv],info:['t-info',h.act,h.who]}[k];
+  return `<li class="${T[0]}"><span class="dot">${T[0]==='t-done'?'✓':T[0]==='t-rework'?'!':''}</span><b>${esc(T[1])}</b><span class="tm">${esc(h.at)}${T[2]?' · '+esc(T[2]):''}</span>${h.note?`<div class="cm">${esc(h.note)}</div>`:''}</li>`});
+ if(c.status==='Pending'){c.levels.forEach((l,i)=>{if(i<c.cur)return;const now=i===c.cur,done=l.approved;
+  items.push(`<li class="${now?'t-now':'t-up'}"><span class="dot"></span><b>${now?'Awaiting':'Pending'} L${l.level}: ${esc(lvTxt(l))}</b><span class="tm">${l.designations.length>1?(l.approval_type==='AND'?'All must approve':'Any one can approve'):''}${now&&done.length?' · approved so far: '+esc(done.join(', ')):''}</span></li>`)})}
+ if(c.status==='Accepted')items.push('<li class="t-done"><span class="dot">✓</span><b>Moved to settlement ledger</b><span class="tm">Payments are tracked in Settlement ledger</span></li>');
+ if(c.status==='Consent')items.push('<li class="t-now"><span class="dot"></span><b>Customer consent pending</b><span class="tm">Waiting for the customer to accept or reject</span></li>');
+ if(c.status==='Rework')items.push('<li class="t-now"><span class="dot"></span><b>With maker for rework</b><span class="tm">Edit the offer and resubmit</span></li>');
+ return `<ol class="trk">${items.join('')}</ol>`}
+function openCase(id){const c=cases.find(x=>x.id===id);if(!c)return;selLoan=c.loan.id;showMk('mkCase');const L=c.loan;
+ const lastRw=[...c.history].reverse().find(h=>evKind(h)==='rework');
+ const kv=loanKV(L);
+ $('mkCaseBody').innerHTML=`<div class="uhd"><div><h2>${esc(c.id)} · ${esc(L.name)}</h2><div class="note">${esc(L.id)} · ${esc(L.product)} · created ${esc(c.created)}</div></div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="pill st-${esc(c.status)}">${esc(stageText(c))}</span>${c.status==='Rework'&&isMaker()?'<button class="btn pri" type="button" id="cRework">Edit &amp; resubmit</button>':''}</div></div>
+  ${c.status==='Consent'&&isMaker()?`<div class="consent"><h3>Record customer's response</h3><p class="note" style="margin:0 0 8px">The settlement is approved. Once accepted, it moves to the Settlement ledger for payment tracking. Share the offer of ${inr(c.fs)} (${esc(planShort(c.plan))}) with the customer and record their decision.</p><textarea id="cCNote" class="rem" rows="2" placeholder="Remarks (required if the customer rejects)"></textarea><div class="acts"><button class="btn ok" type="button" id="cAcc">Customer accepted</button><button class="btn no" type="button" id="cRej">Customer rejected</button><span class="note" id="cCMsg" role="status"></span></div></div>`:''}
+  ${c.status==='Rework'&&lastRw?`<div class="box warn" style="margin:0 0 16px"><h3>Sent back by ${esc(lastRw.who)}</h3>${esc(lastRw.note||'')}</div>`:''}
+  <div class="cgrid"><div>
+   <dl class="kv">${kv.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+   ${uploadData(L,false)}
+   <h3 class="sh" style="margin-top:0">Settlement offer</h3>${compTable(c)}
+   <div class="final"><div><span>Total waiver</span><b>${inr(c.tw)} · ${pc(c.tot?c.tw/c.tot*100:0)}</b></div><div><span>Final settlement amount</span><b>${inr(c.fs)}</b></div></div>
+   <h3 class="sh">Payment plan</h3>${planHtml(c.plan)}
+   <h3 class="sh">Approval route</h3>${routeHtml(c)}<p class="note" style="margin:0">Policy applied on {{${esc(VMAP[c.gov])}}}</p>
+   ${c.docs.length?`<h3 class="sh">Documents</h3><ul class="docs">${c.docs.map(d=>`<li><span>📎 ${esc(d.name)}</span></li>`).join('')}</ul>`:''}
+   ${c.remark?`<h3 class="sh">Maker remarks</h3><p style="margin:0">${esc(c.remark)}</p>`:''}
+  </div><aside class="trkbox"><h3 style="font-size:17px">Case tracking</h3>${trackHtml(c)}</aside></div>`;
+ const rb=$('cRework');if(rb)rb.addEventListener('click',()=>openForm(c.loan.id,c.id));
+ const cust=ok=>{const note=$('cCNote').value.trim();if(!ok&&!note){$('cCMsg').textContent='Add the customer\'s reason for rejecting.';return}
+  c.status=ok?'Accepted':'CustRejected';if(ok)setTimeout(()=>{syncLedger()},0);c.history.push({at:now(),who:'Maker',by:me()?uName(me()):'',act:ok?'Customer accepted':'Customer rejected',kind:ok?'cust_ok':'cust_no',note});saveCases();updateBadge();openCase(c.id)};
+ if($('cAcc')){$('cAcc').addEventListener('click',()=>cust(true));$('cRej').addEventListener('click',()=>cust(false))}}
+$('mkBack').addEventListener('click',()=>{if(mEdit)openCase(mEdit);else{renderAccs();showMk('mkPick')}});
+function renderMaker(){const L=LOANS.find(l=>l.id===selLoan),tot=totOf(L);
+ const kv=loanKV(L);
+ $('mkMain').innerHTML=`<div class="ph"><h2>${mEdit?'Rework settlement offer · '+esc(mEdit):'Create settlement offer'}</h2><span class="pill st-Pending">Maker</span></div>
+ <dl class="kv">${kv.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+ ${uploadData(L,false)}
+ <div class="outs">${[['Total outstanding',tot],['Principal outstanding',L.p],['Interest due',L.i],['Fees due',L.d]].map(([k,v],i)=>`<div class="ot${i?'':' big'}"><span>${k}</span><b>${inr(v)}</b></div>`).join('')}</div>
+ <h3 class="sh">Settlement format</h3>
+ <div class="scroll"><table class="st"><thead><tr><th>Component</th><th class="r">Outstanding</th><th class="r">Waiver (₹)</th><th class="r">Waiver (%)</th><th class="r">Payable</th></tr></thead><tbody>
+ ${COMP.map(c=>`<tr><td>${c.label}</td><td class="r">${inr(L[c.f])}</td><td class="r"><input id="m-${c.k}-a" class="ti" inputmode="decimal" placeholder="0" aria-label="${c.label} waiver amount"></td><td class="r"><input id="m-${c.k}-p" class="ti" inputmode="decimal" placeholder="0" aria-label="${c.label} waiver percent"></td><td class="r" id="m-${c.k}-pay">${inr(L[c.f])}</td></tr>`).join('')}
+ </tbody><tfoot><tr><td>Total</td><td class="r">${inr(tot)}</td><td class="r" id="m-tw">₹0</td><td class="r" id="m-tp">0%</td><td class="r" id="m-ts">${inr(tot)}</td></tr></tfoot></table></div>
+ <div class="final"><div><span>Total waiver</span><b id="m-tw2">₹0 · 0%</b></div><div><span>Final settlement amount</span><b id="m-fs">${inr(tot)}</b></div></div>
+ <h3 class="sh">Payment plan</h3>
+ <div class="ptype" role="radiogroup" aria-label="Payment type"><label><input type="radio" name="ptype" value="single">Single shot</label><label><input type="radio" name="ptype" value="multi">Multishot (EMIs)</label></div>
+ <div id="m-plan"></div>
+ <h3 class="sh">Approvals required</h3>
+ <div id="m-appr" class="appr" aria-live="polite"></div>
+ <h3 class="sh">Documents</h3>
+ <label class="drop" for="m-file">+ Attach documents <span class="note">(customer request, settlement letter, proofs)</span></label><input id="m-file" type="file" multiple hidden>
+ <ul id="m-docs" class="docs"></ul>
+ <h3 class="sh"><label for="m-rem">Remarks</label></h3>
+ <textarea id="m-rem" class="rem" rows="3" placeholder="Reason for settlement, customer situation, anything the approver should know"></textarea>
+ <div class="tools" style="align-items:center"><button class="btn pri" id="m-send" type="button">Send for approval</button><span id="m-msg" class="note" role="status"></span></div>
+ <div id="m-route"></div>`;
+ COMP.forEach(c=>{const a=$('m-'+c.k+'-a'),p=$('m-'+c.k+'-p'),o=L[c.f];
+  a.addEventListener('input',()=>{const x=val('m-'+c.k+'-a');p.value=x===null?'':r2(x/o*100);mRecalc()});
+  p.addEventListener('input',()=>{const x=val('m-'+c.k+'-p');a.value=x===null?'':Math.round(o*x/100);mRecalc()})});
+ $('m-file').addEventListener('change',e=>{for(const f of e.target.files)mDocs.push({name:f.name,size:f.size});e.target.value='';renderDocs()});
+ $('m-docs').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b){mDocs.splice(+b.dataset.i,1);renderDocs()}});
+ $('m-send').addEventListener('click',sendCase);if(mEdit)$('m-send').textContent='Resubmit for approval';
+ $('m-appr').addEventListener('click',e=>{if(e.target.closest('[data-recheck]')){mRoute=null;mRecalc(0)}});
+ document.querySelectorAll('input[name=ptype]').forEach(r=>r.addEventListener('change',()=>{mPlan.type=r.value;if(r.value==='multi'&&mPlan.emis.length<2){const fs=Math.round(curFS()),h=Math.round(fs/2);mPlan.emis=[{amount:String(h),due:addDaysISO(30)},{amount:String(fs-h),due:addDaysISO(60)}]}else if(r.value==='single')mPlan.emis=[{amount:'',due:mPlan.emis[0]&&mPlan.emis[0].due||''}];renderPlan()}));
+ renderDocs();renderPlan();mRecalc()}
+function renderDocs(){$('m-docs').innerHTML=mDocs.map((d,i)=>`<li><span>📎 ${esc(d.name)}</span><span class="note">${Math.max(1,Math.round(d.size/1024))} KB</span><button type="button" data-i="${i}" aria-label="Remove ${esc(d.name)}">✕</button></li>`).join('')}
+function mFig(){const L=LOANS.find(l=>l.id===selLoan),f={};COMP.forEach(c=>{const a=val('m-'+c.k+'-a')||0,o=L[c.f];f[c.k]={o,a,p:o?r2(a/o*100):0}});return f}
+function mRecalc(){const L=LOANS.find(l=>l.id===selLoan),tot=totOf(L),f=mFig();let tw=0;
+ COMP.forEach(c=>{const x=f[c.k];tw+=x.a;$('m-'+c.k+'-pay').textContent=inr(x.o-x.a);$('m-'+c.k+'-a').classList.toggle('bad',x.a>x.o);$('m-'+c.k+'-p').classList.toggle('bad',x.a>x.o)});
+ const tp=tot?tw/tot*100:0;$('m-tw').textContent=inr(tw);$('m-tp').textContent=pc(tp);$('m-ts').textContent=inr(tot-tw);
+ $('m-tw2').textContent=inr(tw)+' · '+pc(tp);$('m-fs').textContent=inr(tot-tw);
+ planTot();scheduleRoute()}
+// ---- approvals required (live preview for the maker)
+let mRoute=null,mTimer=null,mSeq=0;
+function routeSig(){const f=mFig(),g=PRIORITY.find(k=>f[k].a>0);return g?JSON.stringify([selLoan,g,f[g].a,ta.value]):null}
+function scheduleRoute(delay=1200){clearTimeout(mTimer);const el=$('m-appr');if(!el)return;
+ const f=mFig(),g=PRIORITY.find(k=>f[k].a>0),bad=COMP.find(c=>f[c.k].a>f[c.k].o);
+ if(!g){el.innerHTML='<p class="note" style="margin:0">Enter a waiver to see the approvals this settlement needs.</p>';return}
+ if(bad){el.innerHTML='<p class="note err" style="margin:0">'+esc(bad.label)+' waiver is more than its outstanding.</p>';return}
+ const head='<p class="note" style="margin:0 0 6px">Based on the {{'+esc(VMAP[g])+'}} policy</p>';
+ if(!ta.value.trim()){el.innerHTML=head+'<p class="note err" style="margin:0">No approval policy yet — write one in Policy setup.</p>';return}
+ if(!sample){el.innerHTML=head+'<p class="note" style="margin:0">Approvals can\'t be worked out.</p>';return}
+ if(mRoute&&mRoute.sig===routeSig()){renderAppr();return}
+ el.innerHTML=head+'<p class="note" style="margin:0"><span class="spin" style="border-color:var(--co2);border-right-color:transparent"></span>Checking approvals…</p>';
+ mTimer=setTimeout(()=>getRoute().catch(()=>{}),delay)}
+async function getRoute(){const sig=routeSig();if(mRoute&&mRoute.sig===sig)return mRoute;
+ const f=mFig(),g=PRIORITY.find(k=>f[k].a>0),L=LOANS.find(l=>l.id===selLoan),seq=++mSeq;
+ const fig={[VMAP[g]]:{outstanding_inr:f[g].o,waiver_amount_inr:f[g].a,waiver_percent:f[g].p}};
+ try{const r=await ask(prompt(ta.value,fig,L.id));const res={sig,g,levels:normLevels(r),amb:(r.ambiguities||[]).filter(Boolean)};
+  if(seq===mSeq){mRoute=res;renderAppr()}return res}
+ catch(e){if(seq===mSeq&&$('m-appr'))$('m-appr').innerHTML='<p class="note err" style="margin:0">'+esc(e&&e.code==='not_granted'?'Permission to ask Claude was not given.':e&&e.code==='rate_limited'?'Too many requests — wait a moment.':'Couldn\'t work out approvals.')+'</p><button class="btn" type="button" data-recheck style="margin-top:8px">Try again</button>';throw e}}
+function renderAppr(){const el=$('m-appr');if(!el||!mRoute)return;const {g,levels:lv,amb}=mRoute;
+ const head='<p class="note" style="margin:0 0 6px">Based on the {{'+esc(VMAP[g])+'}} policy</p>';
+ if(!lv.length){el.innerHTML=head+'<p class="err" style="margin:0;font-weight:600">The policy has no approver for this settlement.</p>'+(amb.length?'<ul class="note">'+amb.map(a=>'<li>'+esc(a)+'</li>').join('')+'</ul>':'')+'<p class="note" style="margin:6px 0 0">Update the policy in Policy setup.</p>';return}
+ el.innerHTML=head+`<div class="apn"><b>${lv.length}</b> approval level${lv.length>1?'s':''}</div>
+  ${routeHtml({levels:lv.map(l=>({...l,approved:[]})),cur:-1,status:'Preview'})}
+  <ul class="apl">${lv.map(l=>`<li><b>Level ${l.level}</b> — ${esc(l.designations.join(l.approval_type==='AND'?' and ':' or '))}${l.designations.length>1?(l.approval_type==='AND'?' (all must approve)':' (any one can approve)'):''}</li>`).join('')}</ul>
+  ${amb.length?`<details><summary class="note" style="cursor:pointer">Policy notes (${amb.length})</summary><ul class="note">${amb.map(a=>`<li>${esc(a)}</li>`).join('')}</ul></details>`:''}`}
+function normLevels(r){const lv=Array.isArray(r&&r.approval_levels)?r.approval_levels:[];
+ return lv.map((l,i)=>{const t=String(l.approval_type||'OR').toUpperCase()==='AND'?'AND':'OR';
+  const d=(l.designations||[]).map(x=>String(x).trim().toUpperCase()).filter(x=>DESG.includes(x));
+  return {level:i+1,designations:d,approval_type:t}}).filter(l=>l.designations.length).map((l,i)=>({...l,level:i+1}))}
+async function sendCase(){if(mBusy)return;const L=LOANS.find(l=>l.id===selLoan),f=mFig(),msg=t=>{$('m-msg').textContent=t};
+ const bad=COMP.find(c=>f[c.k].a>f[c.k].o);if(bad)return msg(bad.label+' waiver is more than its outstanding.');
+ const g=PRIORITY.find(k=>f[k].a>0);if(!g)return msg('Enter a waiver on at least one component.');
+ {const pe=planErr(curFS());if(pe)return msg(pe)}
+ if(!ta.value.trim())return msg('No approval policy yet — write one in Policy setup.');
+ if(!sample)return msg('Approval routing needs Claude, which isn\'t available in this view.');
+ mBusy=true;const b=$('m-send');b.disabled=true;b.innerHTML='<span class="spin"></span>Finding approvers…';msg('');$('m-route').innerHTML='';
+ clearTimeout(mTimer);
+ try{const rt=await getRoute(),lv=rt.levels;
+  if(!lv.length){msg('This settlement has no approver in the policy — update the policy first.');return}
+  let tw=0;COMP.forEach(c=>tw+=f[c.k].a);const tot=totOf(L),t=now(),lvls=lv.map(l=>({...l,approved:[]}));let c;
+  if(mEdit&&(c=cases.find(x=>x.id===mEdit))){Object.assign(c,{plan:planOut(tot-tw),loan:L,comps:f,tot,tw,fs:tot-tw,docs:mDocs.slice(),remark:$('m-rem').value.trim(),gov:g,levels:lvls,cur:0,status:'Pending'});c.history.push({at:t,who:'Maker',act:'Resubmitted for approval',kind:'resubmitted',by:me()?uName(me()):''})}
+  else{c={id:'STL-'+String(nextSeq()).padStart(5,'0'),plan:planOut(tot-tw),loan:L,comps:f,tot,tw,fs:tot-tw,docs:mDocs.slice(),remark:$('m-rem').value.trim(),gov:g,levels:lvls,cur:0,status:'Pending',created:t,history:[{at:t,who:'Maker',act:'Submitted for approval',kind:'created',by:me()?uName(me()):''}]};cases.unshift(c)}
+  saveCases();updateBadge();mDocs=[];mRoute=null;mEdit=null;openCase(c.id)}
+ catch(e){msg(e&&e.code==='not_granted'?'Permission to ask Claude was not given.':e&&e.code==='rate_limited'?'Too many requests — wait a moment.':'Couldn\'t route this case: '+(e&&e.message||'unknown error'))}
+ finally{mBusy=false;const b2=$('m-send');if(b2){b2.disabled=false;b2.textContent=mEdit?'Resubmit for approval':'Send for approval'}}}
+
+// ---- shared case views
+const stLabel=c=>({Pending:'Approval pending',Rework:'Rework',Consent:'Customer consent pending',Accepted:'Customer accepted',CustRejected:'Customer rejected',Approved:'Approved'}[c.status]||c.status);
+const stageText=c=>c.status==='Pending'?'With L'+(c.cur+1)+': '+c.levels[c.cur].designations.join(' '+c.levels[c.cur].approval_type+' '):stLabel(c);
+function routeHtml(c){return `<ol class="route">${c.levels.map((l,i)=>{const st=c.status==='Rejected'&&i===c.cur?'rej':(!['Pending','Rework'].includes(c.status)||i<c.cur)?'done':i===c.cur?'cur':'up';
+ return `<li class="${st}"><span class="lno">L${l.level}</span>${l.designations.map(d=>`<span class="d${l.approved.includes(d)?' ok':''}">${esc(d)}</span>`).join(`<i>${l.approval_type}</i>`)}</li>`}).join('<li class="arr" aria-hidden="true">→</li>')}</ol>`}
+function compTable(c){return `<div class="scroll"><table class="st"><thead><tr><th>Component</th><th class="r">Outstanding</th><th class="r">Waiver</th><th class="r">Waiver %</th><th class="r">Payable</th></tr></thead><tbody>${COMP.map(k=>{const x=c.comps[k.k];return `<tr><td>${k.label}${c.gov===k.k?' <span class="pill st-Pending">policy</span>':''}</td><td class="r">${inr(x.o)}</td><td class="r">${inr(x.a)}</td><td class="r">${pc(x.p)}</td><td class="r">${inr(x.o-x.a)}</td></tr>`}).join('')}</tbody><tfoot><tr><td>Total</td><td class="r">${inr(c.tot)}</td><td class="r">${inr(c.tw)}</td><td class="r">${pc(c.tot?c.tw/c.tot*100:0)}</td><td class="r">${inr(c.fs)}</td></tr></tfoot></table></div>`}
+function caseList(list){if(!list.length)return '<p class="note">No settlement cases yet.</p>';
+ return `<div class="hdr hd"><span>Case</span><span>Customer</span><span class="x">Loan ID</span><span class="r x">Settlement</span><span>Status</span></div>${list.map(c=>`<details><summary><b>${esc(c.id)}</b><span>${esc(c.loan.name)}</span><span class="x note">${esc(c.loan.id)}</span><span class="r x">${inr(c.fs)}</span><span><span class="pill st-${esc(c.status)}">${esc(stageText(c))}</span></span></summary>
+ <div class="body">${routeHtml(c)}<p class="note" style="margin:4px 0">Waiver ${inr(c.tw)} · Final settlement ${inr(c.fs)} · Policy applied on {{${esc(VMAP[c.gov])}}}${c.sample?' · sample case':''}</p>
+ <ul class="hist">${c.history.map(h=>`<li><time>${esc(h.at)}</time><b>${esc(h.who)}</b> — ${esc(h.act)}${h.note?`: “${esc(h.note)}”`:''}</li>`).join('')}</ul></div></details>`).join('')}`}
+function renderSubs(){const q=$('cQ').value.trim().toLowerCase(),st=$('cSt').value;
+ const list=cases.filter(c=>(!st||c.status===st)&&(!q||[c.loan.name,c.loan.id,c.id].join(' ').toLowerCase().includes(q)));
+ $('subs').innerHTML=`<div class="scroll"><table class="ct"><thead><tr><th>Customer name</th><th>Loan ID</th><th class="r">Total outstanding</th><th class="r">Settlement amount</th><th>Created at</th><th>Status</th></tr></thead><tbody>${list.map(c=>`<tr data-case="${esc(c.id)}"><td><button type="button" class="lnk">${esc(c.loan.name)}</button><span class="note" style="display:block">${esc(c.id)}</span></td><td style="white-space:nowrap">${esc(c.loan.id)}</td><td class="r">${inr(c.tot)}</td><td class="r"><b>${inr(c.fs)}</b></td><td style="white-space:nowrap">${esc(c.created)}</td><td><span class="pill st-${esc(c.status)}" title="${esc(stageText(c))}">${esc(stLabel(c))}</span>${c.status==='Pending'?`<span class="note" style="display:block;margin-top:3px">${esc(stageText(c))}</span>`:''}</td></tr>`).join('')||`<tr><td colspan="6" class="note">${cases.length?'No cases match these filters.':'No settlement cases yet — use Create settlement offer.'}</td></tr>`}</tbody></table></div>`}
+['cQ','cSt'].forEach(id=>$(id).addEventListener('input',renderSubs));
+$('subs').addEventListener('click',e=>{const tr=e.target.closest('tr[data-case]');if(tr)openCase(tr.dataset.case)});
+
+// ---- approver
+let viewAs='ACM';const meDes=()=>{const u=me();return u?u.des:''};
+const pendingFor=d=>cases.filter(c=>c.status==='Pending'&&c.levels[c.cur]&&c.levels[c.cur].designations.includes(d)&&!c.levels[c.cur].approved.includes(d));
+function renderApprover(){
+ viewAs=meDes();const u=me();$('asSeg').innerHTML=u?`<b>${esc(uName(u))}</b> · ${esc(desName(u.des))}`:'';
+ const list=pendingFor(viewAs);
+ $('inbox').innerHTML=list.length?list.map(c=>{const L=c.loan,lv=c.levels[c.cur],others=lv.designations.filter(x=>x!==viewAs);
+  return `<article class="card" data-id="${esc(c.id)}"><header><div><div class="cn">${esc(L.name)}</div><div class="note">${esc(c.id)} · ${esc(L.id)} · ${esc(L.product)} · submitted ${esc(c.created)}</div></div><span class="pill st-Pending">Level ${lv.level} of ${c.levels.length}</span></header>
+  <dl class="kv">${loanKV(L).filter(([k])=>['Customer ID','City','State','Current DPD','NPA'].includes(k)).map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+  ${compTable(c)}
+  <div class="final"><div><span>Total waiver</span><b>${inr(c.tw)} · ${pc(c.tot?c.tw/c.tot*100:0)}</b></div><div><span>Final settlement amount</span><b>${inr(c.fs)}</b></div></div>
+  <h3 class="sh" style="margin-top:16px">Payment plan</h3>${planHtml(c.plan)}
+  <h3 class="sh" style="margin-top:16px">Approval route</h3>${routeHtml(c)}
+  <p class="note" style="margin:0">${others.length?(lv.approval_type==='AND'?'Needs approval from '+esc(lv.designations.join(' and '))+' at this level.':'Approval from any one of '+esc(lv.designations.join(' or '))+' completes this level.'):'You are the only approver at this level.'}</p>
+  ${c.docs.length?`<h3 class="sh" style="margin-top:16px">Documents</h3><ul class="docs">${c.docs.map(d=>`<li><span>📎 ${esc(d.name)}</span></li>`).join('')}</ul>`:''}
+  ${c.remark?`<h3 class="sh" style="margin-top:16px">Maker remarks</h3><p style="margin:0">${esc(c.remark)}</p>`:''}
+  <h3 class="sh" style="margin-top:16px"><label for="cm-${esc(c.id)}">Your comment</label></h3><textarea id="cm-${esc(c.id)}" class="rem" rows="2" placeholder="Required when sending for rework"></textarea>
+  <div class="acts"><button class="btn ok" type="button" data-act="approve">Approve</button><button class="btn no" type="button" data-act="rework">Send for rework</button><span class="note" data-msg role="status"></span></div></article>`}).join('')
+  :`<div class="empty">${DESG.includes(viewAs)?'No settlements waiting for your approval.':'Your designation ('+esc(viewAs)+') is not an approver in the settlement policy.'}</div>`;
+ $('allCases').innerHTML=caseList(cases);updateBadge()}
+$('asSeg').addEventListener('click',e=>{const b=e.target.closest('button[data-d]');if(b){viewAs=b.dataset.d;renderApprover()}});
+$('inbox').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;const card=b.closest('.card'),c=cases.find(x=>x.id===card.dataset.id);if(!c)return;
+ const note=card.querySelector('textarea').value.trim(),t=now(),lv=c.levels[c.cur];
+ if(b.dataset.act==='rework'){if(!note){card.querySelector('[data-msg]').textContent='Add a comment telling the maker what to change.';return}
+  c.status='Rework';c.history.push({at:t,who:viewAs,by:uName(me()),act:'Sent for rework at L'+lv.level,note,kind:'rework'})}
+ else{lv.approved.push(viewAs);c.history.push({at:t,who:viewAs,by:uName(me()),act:'Approved at L'+lv.level,note});
+  const done=lv.approval_type==='AND'?lv.designations.every(x=>lv.approved.includes(x)):true;
+  if(done){c.cur++;if(c.cur>=c.levels.length){c.cur=c.levels.length-1;c.status='Consent';c.history.push({at:t,who:'System',act:'Settlement approved',kind:'final'});c.history.push({at:t,who:'System',act:'Sent for customer consent',kind:'consent'});
+   const sms=fireEvent('case_approved',c);if(sms)c.history.push({at:t,who:sms.status==='Submitted'?'via '+sms.vendor+' · '+sms.tplName:sms.tplName,act:sms.status==='Submitted'?'SMS sent to customer ('+maskMob(sms.mobile)+')':'SMS to customer failed',kind:'info',note:sms.reason||sms.text});if(sms)toast(sms.status==='Submitted'?'Approval SMS sent to the customer':'Approval SMS could not be sent — see Communication log')}
+   else c.history.push({at:t,who:'System',act:'Moved to L'+c.levels[c.cur].level+' — '+c.levels[c.cur].designations.join(' '+c.levels[c.cur].approval_type+' ')})}}
+ saveCases();renderApprover()});
+let resetArmC=false;
+$('resetCases').addEventListener('click',()=>{const b=$('resetCases');if(!resetArmC){resetArmC=true;b.textContent='Clear all cases and restore samples?';setTimeout(()=>{resetArmC=false;b.textContent='Reset sample cases'},3000);return}
+ resetArmC=false;b.textContent='Reset sample cases';cases=seedCases();saveCases();renderApprover()});
+
+// ================= Users =================
+const DESIGNATIONS=[['CO','Collection Officer'],['BM','Branch Manager'],['ACM','Area Collection Manager'],['ZCM','Zonal Collection Manager'],['NCM','National Collection Manager'],['ED','Executive Director'],['CEO','Chief Executive Officer']];
+const desName=c=>{const d=DESIGNATIONS.find(x=>x[0]===c);return d?d[1]+' ('+c+')':c};
+function seedUsers(){const t='1 Dec 2026';const U=(id,fn,ln,eid,role,des,rm,st)=>({id,fn,ln,email:(fn+'.'+ln).toLowerCase().replace(/\s+/g,'')+'@samplebank.example',eid,mob:'98'+String(20000000+parseInt(eid.slice(3))*37).slice(-8),role,des,rm,status:st||'Active',created:t});
+ return [U('u1','Vikram','Mehta','EMP10001','Settlement checker','CEO',null),
+  U('u2','Ananya','Iyer','EMP10012','Settlement checker','ED','u1'),
+  U('u3','Rohit','Kulkarni','EMP10034','Settlement checker','NCM','u2'),
+  U('u4','Farah','Qureshi','EMP10087','Settlement checker','ZCM','u3'),
+  U('u5','Deepak','Chauhan','EMP10112','Settlement checker','ACM','u4'),
+  U('u6','Meera','Nair','EMP10145','Settlement checker','ACM','u4','Inactive'),
+  U('u7','Sanjay','Patel','EMP10203','Settlement maker','BM','u5'),
+  U('u8','Pooja','Reddy','EMP10231','Settlement maker','CO','u7')]}
+let users=null;try{users=JSON.parse(localStorage.getItem('sac-users')||'null')}catch(e){}
+if(!Array.isArray(users))users=seedUsers();
+const saveUsers=()=>{try{localStorage.setItem('sac-users',JSON.stringify(users))}catch(e){}};
+const uName=u=>u?u.fn+' '+u.ln:'—';
+const uById=id=>users.find(u=>u.id===id);
+
+function renderUsers(){renderMe();const q=$('uQ').value.trim().toLowerCase(),r=$('uRole').value,st=$('uStatus').value;
+ const act=users.filter(u=>u.status==='Active');
+ $('uStat').innerHTML=[['Total users',users.length],['Active',act.length],['Makers',act.filter(u=>u.role==='Settlement maker').length],['Checkers',act.filter(u=>u.role==='Settlement checker').length]].map(([k,v])=>`<div><b>${v}</b>${k}</div>`).join('');
+ const list=users.filter(u=>(!r||u.role===r)&&(!st||u.status===st)&&(!q||[uName(u),u.email,u.eid].join(' ').toLowerCase().includes(q)));
+ $('uBody').innerHTML=list.map(u=>`<tr class="${u.status==='Inactive'?'off':''}" data-row="${esc(u.id)}"><td class="nm"><button type="button" class="lnk" data-view="${esc(u.id)}">${esc(uName(u))}</button><span style="display:block">${esc(u.email)}</span></td><td>${esc(u.eid)}</td><td>${esc(u.role)}</td><td>${esc(desName(u.des))}</td><td>${esc(uName(uById(u.rm)))}</td><td><span class="pill st-${esc(u.status)}">${esc(u.status)}</span></td><td><button class="btn ${u.status==='Active'?'no':''}" type="button" data-tog="${esc(u.id)}" style="min-height:36px;padding:6px 12px">${u.status==='Active'?'Deactivate':'Activate'}</button></td></tr>`).join('')||'<tr><td colspan="7" class="note">No users match these filters.</td></tr>'}
+['uQ','uRole','uStatus'].forEach(id=>$(id).addEventListener('input',renderUsers));
+let togArm=null,togTimer=null;
+$('uBody').addEventListener('click',e=>{const b=e.target.closest('button[data-tog]');if(!b){const tr=e.target.closest('tr[data-row]');if(tr)viewUser(tr.dataset.row);return}const u=uById(b.dataset.tog);if(!u)return;
+ if(u.status==='Active'&&togArm!==u.id){togArm=u.id;b.textContent='Confirm deactivate';clearTimeout(togTimer);togTimer=setTimeout(()=>{togArm=null;renderUsers()},3000);return}
+ togArm=null;u.status=u.status==='Active'?'Inactive':'Active';saveUsers();renderUsers();
+ $('uMsg').textContent=uName(u)+(u.status==='Active'?' is active and can sign in.':' is deactivated and can no longer sign in.')});
+
+// form
+let editId=null,viewId=null;
+const showU=w=>{['uList','uView','uForm'].forEach(x=>$(x).hidden=x!==w);window.scrollTo(0,0)};
+function openUserForm(u){editId=u?u.id:null;showU('uForm');$('uF').reset();
+ $('uFT').textContent=u?'Edit user':'Create user';$('uSub').textContent=u?'Save changes':'Create user';
+ $('u-pwh').textContent=u?'Leave blank to keep the current password. A new one needs at least 8 characters, with a letter and a number.':'At least 8 characters, with a letter and a number';
+ document.querySelector('label[for=u-pw] i').hidden=!!u;
+ document.querySelectorAll('#uF .f').forEach(f=>{f.classList.remove('bad');f.querySelector('.em').textContent=''});
+ $('u-des').innerHTML='<option value="">Select designation</option>'+DESIGNATIONS.map(([c,n])=>`<option value="${c}">${esc(n)} (${c})</option>`).join('');
+ $('u-rm').innerHTML='<option value="">No reporting manager</option>'+users.filter(x=>(x.status==='Active'||(u&&x.id===u.rm))&&(!u||x.id!==u.id)).map(x=>`<option value="${esc(x.id)}">${esc(uName(x))} — ${esc(x.des)}</option>`).join('');
+ if(u){$('u-fn').value=u.fn;$('u-ln').value=u.ln;$('u-eid').value=u.eid;$('u-mob').value=u.mob||'';$('u-em').value=u.email;$('u-des').value=u.des;$('u-rm').value=u.rm||'';
+  const r=document.querySelector(`input[name=urole][value="${u.role}"]`);if(r)r.checked=true}
+ $('u-pw').type='password';$('u-pwt').textContent='Show';$('u-fn').focus()}
+function closeUserForm(){if(editId){viewUser(editId)}else{showU('uList');renderUsers()}}
+function backToList(){showU('uList');renderUsers()}
+$('uNew').addEventListener('click',()=>openUserForm(null));$('uBack').addEventListener('click',closeUserForm);$('uCancel').addEventListener('click',closeUserForm);$('uVBack').addEventListener('click',backToList);
+function viewUser(id){const u=uById(id);if(!u)return;viewId=id;showU('uView');
+ const reps=users.filter(x=>x.rm===u.id),kv=[['First name',u.fn],['Last name',u.ln],['Employee ID',u.eid],['Email ID (login)',u.email],['Mobile number',u.mob?'+91 '+u.mob.slice(0,5)+' '+u.mob.slice(5):'—'],['Role',u.role],['Designation',desName(u.des)],['Reporting manager',uById(u.rm)?uName(uById(u.rm))+' — '+uById(u.rm).des:'—'],['Created on',u.created||'—'],['Last updated',u.updated||'—']];
+ $('uVBody').innerHTML=`<div class="uhd"><div><h2>${esc(uName(u))}</h2><div class="note">${esc(u.eid)} · ${esc(u.role)}</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="pill st-${esc(u.status)}">${esc(u.status)}</span><button class="btn ${u.status==='Active'?'no':''}" type="button" id="uVTog">${u.status==='Active'?'Deactivate':'Activate'}</button><button class="btn pri" type="button" id="uVEdit">Edit user</button></div></div>
+  <dl class="kv">${kv.map(([k,v])=>`<div><dt>${k}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+  <h3 class="sh">Direct reports</h3>${reps.length?`<ul class="docs">${reps.map(r=>`<li><button type="button" class="lnk" data-view="${esc(r.id)}" style="padding:0 6px">${esc(uName(r))} · ${esc(r.des)}</button></li>`).join('')}</ul>`:'<p class="note" style="margin:0">No one reports to this user.</p>'}
+  <p class="note" id="uVMsg" role="status" style="margin-top:14px"></p>`;
+ $('uVEdit').addEventListener('click',()=>openUserForm(u));
+ let arm=false;$('uVTog').addEventListener('click',e=>{if(u.status==='Active'&&!arm){arm=true;e.target.textContent='Confirm deactivate';setTimeout(()=>{arm=false;if($('uVTog'))$('uVTog').textContent='Deactivate'},3000);return}
+  u.status=u.status==='Active'?'Inactive':'Active';u.updated=new Date().toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});saveUsers();viewUser(u.id);$('uVMsg').textContent=u.status==='Active'?'User activated — they can sign in again.':'User deactivated — they can no longer sign in.'});
+ $('uVBody').querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>viewUser(b.dataset.view)))}
+$('u-mob').addEventListener('input',e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,10)});
+$('u-pwt').addEventListener('click',()=>{const p=$('u-pw'),s=p.type==='password';p.type=s?'text':'password';$('u-pwt').textContent=s?'Hide':'Show'});
+function fieldErr(id,msg){const f=(id==='role'?$('u-role'):$('u-'+id)).closest('.f');f.classList.toggle('bad',!!msg);f.querySelector('.em').textContent=msg||'';return !msg}
+$('uF').addEventListener('input',e=>{const f=e.target.closest('.f');if(f&&f.classList.contains('bad')){f.classList.remove('bad');f.querySelector('.em').textContent=''}});
+$('uF').addEventListener('submit',e=>{e.preventDefault();
+ const v=id=>$('u-'+id).value.trim(),role=(document.querySelector('input[name=urole]:checked')||{}).value||'';
+ const em=v('em').toLowerCase(),eid=v('eid').toUpperCase(),pw=$('u-pw').value,mob=v('mob').replace(/\D/g,'');let ok=true;
+ const others=users.filter(x=>x.id!==editId);
+ ok=fieldErr('fn',v('fn')?'':'Enter first name')&&ok;
+ ok=fieldErr('ln',v('ln')?'':'Enter last name')&&ok;
+ ok=fieldErr('eid',!eid?'Enter employee ID':others.some(x=>x.eid===eid)?'This employee ID already exists':'')&&ok;
+ ok=fieldErr('mob',!mob?'Enter mobile number':!/^[6-9]\d{9}$/.test(mob)?'Enter a valid 10-digit mobile number':others.some(x=>x.mob===mob)?'This mobile number is already used':'')&&ok;
+ ok=fieldErr('em',!em?'Enter email ID':!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)?'Enter a valid email ID':others.some(x=>x.email===em)?'A user with this email already exists':'')&&ok;
+ ok=fieldErr('pw',(!pw&&!editId)?'Set a password':(pw&&(pw.length<8||!/[a-z]/i.test(pw)||!/\d/.test(pw)))?'Use at least 8 characters with a letter and a number':'')&&ok;
+ ok=fieldErr('role',role?'':'Choose a role')&&ok;
+ ok=fieldErr('des',v('des')?'':'Choose a designation')&&ok;
+ if(!ok){const b=document.querySelector('#uF .f.bad input,#uF .f.bad select');if(b)b.focus();return}
+ const today=new Date().toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+ const data={fn:v('fn'),ln:v('ln'),email:em,eid,mob,role,des:v('des'),rm:v('rm')||null};
+ if(editId){const u=uById(editId);Object.assign(u,data,{updated:today});saveUsers();viewUser(u.id);$('uVMsg').textContent='Changes saved'+(pw?' — password updated.':'.')}
+ else{const u={id:'u'+Date.now().toString(36),...data,status:'Active',created:today};users.unshift(u);saveUsers();showU('uList');renderUsers();$('uMsg').textContent=uName(u)+' was created and can sign in with '+em+'.'}});
+
+// ================= Data management =================
+const normH=h=>String(h||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+let uploads=null;try{uploads=JSON.parse(localStorage.getItem('sac-uploads')||'null')}catch(e){}
+if(!Array.isArray(uploads))uploads=[{type:'Settlement eligible cases',file:'settlement_eligible_01Dec2026.xlsx',at:'1 Dec 2026, 10:02 am',by:'Admin',rows:6,nw:6,up:0,fail:0,status:'Completed',sample:true}];
+uploads.forEach(u=>{if(u.type==='Loan data')u.type='Settlement eligible cases'});
+const saveUploads=()=>{try{localStorage.setItem('sac-uploads',JSON.stringify(uploads))}catch(e){}};
+const LFMT={t:'Text',n:'Amount in ₹, numbers only (e.g. 185000)',i:'Whole number',f:'Number (decimals allowed)',d:'Date, DD-MM-YYYY or YYYY-MM-DD',m:'10-digit mobile number',e:'Email address',p:'6-digit pincode',b:'Y or N',u:'Link starting with https://'};
+$('dCols').innerHTML=Object.keys(LSEC).map(s=>`<div class="colgrp"><h4>${esc(LSEC[s])}</h4><div class="cols">${LF.filter(f=>f[3]===s).map(f=>`<span class="${f[4]?'rq':''}" title="${esc(LFMT[f[2]])}">${esc(f[1])}${f[4]?' *':''}</span>`).join('')}</div></div>`).join('')+'<p class="note" style="margin:8px 0 0">* required. Other columns can be left blank or left out of the file.</p>';
+
+function renderData(){
+ const last=uploads.find(u=>u.type==='Settlement eligible cases');
+ $('dLoanMeta').textContent=LOANS.length.toLocaleString('en-IN')+' settlement eligible loans'+(last?' · last upload '+last.at:'');
+ $('dHist').innerHTML=uploads.length?uploads.map(u=>`<tr><td>${esc(u.type)}</td><td>${esc(u.file)}</td><td style="white-space:nowrap">${esc(u.at)}</td><td>${esc(u.by)}</td><td class="r">${u.rows}</td><td class="r">${u.nw}</td><td class="r">${u.up}</td><td class="r">${u.fail}</td><td><span class="pill st-${esc(u.status)}">${esc(u.status)}</span></td></tr>`).join(''):'<tr><td colspan="9" class="note">No uploads yet.</td></tr>'}
+const showD=w=>{$('dList').hidden=w!=='list';$('dUp').hidden=w!=='up';window.scrollTo(0,0)};
+$('dOpenLoan').addEventListener('click',()=>{resetUpload();showD('up')});
+$('dBack').addEventListener('click',()=>{showD('list');renderData()});
+
+// SheetJS, loaded on demand
+let xlsxP=null;
+// Downloaded copy: no external libraries, so uploads take .csv files.
+function loadXLSX(){return Promise.reject(new Error('Excel reader not included in the downloaded copy'))}
+let dl=null;__cu('downloads').then(d=>{dl=d;if(!d)document.querySelectorAll('[data-tpl],#dErrDl').forEach(b=>b.hidden=true)});
+async function saveFile(filename,data,msgEl){if(!dl){msgEl.textContent='Downloads aren\'t available in this view.';return}
+ try{await dl.save({filename,data});msgEl.textContent=''}catch(e){msgEl.textContent=e&&e.code==='declined'?'':e&&e.code==='rate_limited'?'Another download is waiting — try again in a moment.':'Couldn\'t download the file.'}}
+document.querySelectorAll('[data-tpl]').forEach(b=>b.addEventListener('click',async()=>{const m=$('dTplMsg');
+ try{const X=await loadXLSX(),wb=X.utils.book_new();
+  const ws=X.utils.aoa_to_sheet([LF.map(f=>f[1])]);ws['!cols']=LF.map(f=>({wch:Math.max(12,f[1].length+2)}));X.utils.book_append_sheet(wb,ws,'Settlement eligible');
+  const ins=X.utils.aoa_to_sheet([['Column','Section','Required','Format'],...LF.map(f=>[f[1],LSEC[f[3]],f[4]?'Yes':'No',LFMT[f[2]]])]);
+  ins['!cols']=[{wch:32},{wch:22},{wch:10},{wch:40}];X.utils.book_append_sheet(wb,ins,'Instructions');
+  await saveFile('Settlement_eligible_cases_template.xlsx',X.write(wb,{bookType:'xlsx',type:'array'}),m)}
+ catch(e){await saveFile('Settlement_eligible_cases_template.csv',LF.map(f=>f[1]).join(',')+'\n',m)}}));
+
+// upload + validate
+let dRes=null,dFilt='all';
+function resetUpload(){dRes=null;$('dReview').hidden=true;$('dFileErr').textContent='';$('dImpMsg').textContent='';$('dFile').value=''}
+const dz=$('dDrop');
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('over')}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('over')}));
+dz.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)readFile(f)});
+$('dFile').addEventListener('change',e=>{const f=e.target.files[0];if(f)readFile(f)});
+function parseCSV(t){const rows=[];let r=[],c='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+ if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+ else if(ch==='"')q=true;else if(ch===','){r.push(c);c=''}else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);rows.push(r);r=[];c=''}else c+=ch}
+ if(c!==''||r.length){r.push(c);rows.push(r)}return rows}
+// Returns [value, problem]. Excel dates arrive as serial numbers.
+function parseCell(type,raw){const v=String(raw??'').trim();if(v==='')return ['',null];
+ const num=()=>Number(v.replace(/[,₹\s]/g,''));
+ switch(type){
+  case 'n':{const n=num();return !isFinite(n)?[null,'is not a number']:n<0?[null,'is negative']:[n,null]}
+  case 'i':{const n=num();return !Number.isInteger(n)?[null,'is not a whole number']:n<0?[null,'is negative']:[n,null]}
+  case 'f':{const n=Number(v);return isFinite(n)?[n,null]:[null,'is not a number']}
+  case 'd':{let y,m,d;
+   if(typeof raw==='number'&&raw>20000&&raw<80000){const t=new Date(Math.round((raw-25569)*864e5));return [t.toISOString().slice(0,10),null]}
+   let a=v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);if(a){[,y,m,d]=a}else if(a=v.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/)){[,d,m,y]=a}else return [null,'is not a date (use DD-MM-YYYY)'];
+   const t=new Date(Date.UTC(+y,+m-1,+d));if(t.getUTCDate()!==+d||t.getUTCMonth()!==+m-1)return [null,'is not a valid date'];return [t.toISOString().slice(0,10),null]}
+  case 'm':{const s=v.replace(/[\s-]/g,'').replace(/^(\+91|91|0)(?=\d{10}$)/,'');return /^[6-9]\d{9}$/.test(s)?[s,null]:[null,'is not a valid 10-digit mobile number']}
+  case 'e':return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)?[v,null]:[null,'is not a valid email'];
+  case 'p':{const s=v.replace(/\s/g,'');return /^[1-9]\d{5}$/.test(s)?[s,null]:[null,'is not a 6-digit pincode']}
+  case 'b':{const s=v.toUpperCase();return ['Y','YES','TRUE','1'].includes(s)?['Y',null]:['N','NO','FALSE','0'].includes(s)?['N',null]:[null,'must be Y or N']}
+  case 'u':return /^https?:\/\/\S+$/i.test(v)?[v,null]:[null,'is not a link starting with https://'];
+ }
+ return [v,null]}
+async function readFile(f){resetUpload();const err=t=>{$('dFileErr').textContent=t};
+ const ext=(f.name.split('.').pop()||'').toLowerCase();if(!['xlsx','xls','csv'].includes(ext))return err('Upload an .xlsx, .xls or .csv file.');
+ let aoa;try{if(ext==='csv'&&!window.XLSX){aoa=parseCSV(await f.text())}else{const X=await loadXLSX(),wb=X.read(await f.arrayBuffer(),{type:'array'});aoa=X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''})}}
+ catch(e){return err(ext==='csv'?'Couldn\'t read this file.':'This downloaded copy reads .csv files only. In Excel use File → Save As → CSV, then upload that file.')}
+ aoa=aoa.filter(r=>r.some(c=>String(c).trim()!==''));
+ if(!aoa.length)return err('The file is empty.');
+ const hdr=aoa[0].map(normH),map={},missing=[];
+ LF.forEach(f=>{const ix=hdr.indexOf(normH(f[1]));if(ix>=0)map[f[0]]=ix;else if(f[4])missing.push(f[1])});
+ if(missing.length)return err('These required columns are missing: '+missing.join(', ')+'. Use the template headers.');
+ const body=aoa.slice(1);if(!body.length)return err('The file has headers but no loan rows.');
+ if(body.length>10000)return err('The file has '+body.length.toLocaleString('en-IN')+' rows — the limit is 10,000 per upload.');
+ const seen={},rows=body.map((r,ix)=>{const o={row:ix+2,iss:[],v:{}};
+  LF.forEach(([k,col,type,,req])=>{if(!(k in map))return;const [val,prob]=parseCell(type,r[map[k]]);
+   if(prob)o.iss.push(col+' '+prob);else if(val===''&&req)o.iss.push(col+' is empty');o.v[k]=val})
+  if(o.v.id){o.v.id=String(o.v.id).toUpperCase();const key=o.v.id;if(seen[key])o.iss.push('Duplicate CLIENT_LOAN_ID (also on row '+seen[key]+')');else seen[key]=o.row}
+  o.res=o.iss.length?'Error':LOANS.some(l=>l.id.toUpperCase()===String(o.v.id).toUpperCase())?'Update':'New';return o});
+ dRes={file:f.name,rows};dFilt='all';renderReview()}
+const rowTot=v=>(v.p||0)+(v.i||0)+(v.d||0);
+function renderReview(){const R=dRes.rows,n=R.filter(r=>r.res==='New').length,u=R.filter(r=>r.res==='Update').length,e=R.filter(r=>r.res==='Error').length;
+ $('dReview').hidden=false;
+ $('dFileLine').innerHTML=`<span>📄 <b>${esc(dRes.file)}</b></span><span class="note">${R.length.toLocaleString('en-IN')} rows read</span>`;
+ $('dSum').innerHTML=`<div><b>${R.length}</b>Total rows</div><div class="n"><b>${n}</b>New loans</div><div><b>${u}</b>Updates to existing loans</div><div class="e"><b>${e}</b>Rows with errors</div>`;
+ document.querySelectorAll('#dFilt button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.f===dFilt)));
+ const list=R.filter(r=>dFilt==='all'||r.res==='Error'),shown=list.slice(0,200),num=x=>x==null||x===''?'—':inr(x);
+ $('dRows').innerHTML=shown.map(r=>{const v=r.v;return `<tr class="${r.res==='Error'?'err':''}"><td>${r.row}</td><td><span class="pill st-${r.res}">${r.res}</span></td><td>${esc(v.id)}</td><td>${esc(v.name)}</td><td>${esc(v.product)}</td><td class="r">${v.current_dpd===''||v.current_dpd==null?'—':v.current_dpd}</td><td class="r">${num(v.p)}</td><td class="r">${num(v.i)}</td><td class="r">${num(v.d)}</td><td class="iss">${esc(r.iss.join('; '))}</td></tr>`}).join('')||'<tr><td colspan="10" class="note">No rows with errors.</td></tr>';
+ $('dMore').textContent=list.length>200?'Showing the first 200 of '+list.length.toLocaleString('en-IN')+' rows.':'';
+ $('dErrDl').disabled=!e;
+ const ok=n+u,b=$('dImport');b.disabled=!ok;b.textContent=ok?`Import ${ok} valid row${ok>1?'s':''}`+(e?` (skip ${e} with errors)`:''):'Nothing to import — fix the errors and upload again'}
+$('dFilt').addEventListener('click',e=>{const b=e.target.closest('button[data-f]');if(b&&dRes){dFilt=b.dataset.f;renderReview()}});
+$('dCancel').addEventListener('click',()=>{resetUpload();$('dFile').click()});
+$('dErrDl').addEventListener('click',()=>{if(!dRes)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const lines=[['Row','CLIENT_LOAN_ID','CUSTOMER_NAME','Issues'].map(q).join(',')].concat(dRes.rows.filter(r=>r.res==='Error').map(r=>[r.row,r.v.id,r.v.name,r.iss.join('; ')].map(q).join(',')));
+ saveFile(dRes.file.replace(/\.[^.]+$/,'')+'_errors.csv',lines.join('\n'),$('dImpMsg'))});
+$('dImport').addEventListener('click',()=>{if(!dRes)return;const R=dRes.rows;let nw=0,up=0;
+ R.filter(r=>r.res!=='Error').forEach(r=>{const o={...r.v};if(o.total_outstanding===''||o.total_outstanding==null)o.total_outstanding=rowTot(o);
+  const ix=LOANS.findIndex(l=>l.id.toUpperCase()===o.id);
+  if(ix>=0){LOANS[ix]={...LOANS[ix],...o,id:LOANS[ix].id};up++}else{LOANS.push(o);nw++}});
+ saveLoans();const fail=R.length-nw-up;
+ uploads.unshift({type:'Settlement eligible cases',file:dRes.file,at:now(),by:'You',rows:R.length,nw,up,fail,status:fail?'Partial':'Completed'});saveUploads();
+ resetUpload();showD('list');renderData();
+ const m=document.createElement('p');m.className='box';m.style.borderColor='var(--ok)';m.textContent=`Imported ${nw} new and updated ${up} existing loan${nw+up===1?'':'s'}`+(fail?`; ${fail} row${fail>1?'s':''} with errors were skipped.`:'.')+' They are now available in Case management.';
+ $('dList').insertBefore(m,$('dList').children[2]);setTimeout(()=>m.remove(),8000)});
+
+// ================= Settlement ledger =================
+const PMODES=['Pay link','UPI','NEFT / RTGS','Cheque','Cash'];
+const LSRC={approval:'Approval workflow',manual:'Added manually'};
+const PAYL={unpaid:'Unpaid',partial:'Partially paid',paid:'Paid'};
+const payBadge=s=>`<span class="pill st-${s}">${PAYL[s]}</span>`;
+const fmtT=t=>{const d=new Date(t);return d.getDate()+' '+MON3[d.getMonth()]+', '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const nnum=v=>{if(v===''||v==null)return NaN;return Number(String(v).replace(/[₹,\s]/g,''))};
+const stOf=(p,a)=>p<=0?'unpaid':p<a?'partial':'paid';
+const paidOf=r=>(r.payments||[]).reduce((a,p)=>a+p.amount,0);
+const balOf=r=>Math.max(0,r.amount-paidOf(r));
+function lgAlloc(r,extra){let pool=paidOf(r)+(extra||0);return r.schedule.map(x=>{const p=Math.min(x.amount,Math.max(0,pool));pool-=p;return {...x,paid:p,status:stOf(p,x.amount)}})}
+const lgStatus=r=>stOf(paidOf(r),r.amount);
+function fromCase(c){const plan=c.plan&&c.plan.emis?c.plan:{type:'single',emis:[{amount:c.fs,due:addDaysISO(15)}]};
+ const acc=[...c.history].reverse().find(h=>evKind(h)==='cust_ok'),appr=c.history.filter(h=>evKind(h)==='approved').map(h=>h.by?h.by+' ('+h.who+')':h.who);
+ return {id:'LG-'+c.id,caseId:c.id,loanId:c.loan.id,name:c.loan.name,product:c.loan.product,branch:c.loan.branch,tos:c.tot,amount:c.fs,waiver:c.tot?r2((c.tot-c.fs)/c.tot*100):0,
+  planType:plan.type,schedule:plan.emis.map((e,i)=>({no:i+1,due:e.due,amount:Number(e.amount)})),payments:[],source:'approval',addedBy:acc&&acc.by||'Maker',approvedBy:appr,at:Date.now()}}
+function seedLedger(){const mkR=(id,loanId,name,product,branch,tos,emis,pays,appr,at)=>{const amount=emis.reduce((a,e)=>a+e[0],0);
+  return {id,caseId:null,loanId,name,product,branch,tos,amount,waiver:r2((tos-amount)/tos*100),planType:emis.length>1?'multi':'single',schedule:emis.map((e,i)=>({no:i+1,amount:e[0],due:e[1]})),
+   payments:pays.map((p,i)=>({id:id+'p'+i,amount:p[0],date:p[1],mode:p[2],ref:p[3],note:'',by:'Sanjay Patel',at:new Date(p[1]+'T11:00').getTime()})),source:'approval',addedBy:'Sanjay Patel',approvedBy:appr,at:new Date(at).getTime(),sample:true}};
+ const L=[mkR('LG-S1','UVL-2023-014409','Manoj Tiwari','Used Vehicle Loan','Sitapura, Jaipur',248000,[[60000,'2026-11-05'],[60000,'2026-12-05'],[60000,'2027-01-05']],[[60000,'2026-11-04','NEFT / RTGS','UTR ICIC226308001977']],['Deepak Chauhan (ACM)','Farah Qureshi (ZCM)'],'2026-10-28T16:20'),
+  mkR('LG-S2','PL-2023-018832','Rekha Bansal','Personal Loan','Rajpur Road, Dehradun',102500,[[70000,'2026-11-30']],[[70000,'2026-11-28','UPI','UPI 431987654210']],['Deepak Chauhan (ACM)'],'2026-11-11T12:05'),
+  mkR('LG-S3','TWL-2024-007716','Nitin Pawar','Two Wheeler Loan','Kothrud, Pune',58600,[[42000,'2027-01-10']],[],['Deepak Chauhan (ACM)'],'2026-12-02T10:30')];
+ L.forEach(r=>lgFixAlloc(r));return L}
+function lgFixAlloc(r){const list=r.payments;r.payments=[];let before=0;list.forEach(p=>{const cur=lgAlloc(r,before),nx=lgAlloc(r,before+p.amount);p.allocation=nx.map((x,k)=>({no:x.no,amount:x.paid-cur[k].paid})).filter(a=>a.amount>0);before+=p.amount});r.payments=list}
+let LG=null;try{LG=JSON.parse(localStorage.getItem('sac-ledger')||'null')}catch(e){}
+if(!Array.isArray(LG))LG=seedLedger();
+const saveLG=()=>{try{localStorage.setItem('sac-ledger',JSON.stringify(LG))}catch(e){}};
+function syncLedger(){let ch=false;cases.filter(c=>c.status==='Accepted').forEach(c=>{if(!LG.find(r=>r.caseId===c.id)){LG.unshift(fromCase(c));ch=true}});if(ch)saveLG()}
+let lgView={filter:'all',q:'',id:null};
+function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2800)}
+function renderLedger(){syncLedger();$('lgList').hidden=!!lgView.id;$('lgCase').hidden=!lgView.id;if(lgView.id)return renderLgCase();
+ const all=LG,cnt={all:all.length,unpaid:0,partial:0,paid:0};all.forEach(r=>cnt[lgStatus(r)]++);
+ const tot=all.reduce((a,r)=>a+r.amount,0),col=all.reduce((a,r)=>a+paidOf(r),0);
+ $('lgSum').innerHTML=`<div><b>${all.length}</b><span>Cases</span></div><div><b>${inr(tot)}</b><span>Settlement value</span></div><div><b>${inr(col)}</b><span>Collected</span></div><div><b>${inr(tot-col)}</b><span>Balance to collect</span></div>`;
+ $('lgChips').innerHTML=[['all','All'],['unpaid','Unpaid'],['partial','Partially paid'],['paid','Paid']].map(([k,l])=>`<button type="button" class="chipf" data-f="${k}" aria-pressed="${lgView.filter===k}">${l} ${cnt[k]}</button>`).join('');
+ const q=lgView.q.toLowerCase(),list=all.filter(r=>(lgView.filter==='all'||lgStatus(r)===lgView.filter)&&(!q||(r.loanId+' '+r.name).toLowerCase().includes(q)));
+ $('lgBody').innerHTML=list.length?list.map(r=>{const s=lgStatus(r);return `<tr data-lg="${esc(r.id)}"><td><button type="button" class="lnk">${esc(r.name)}</button><span class="note" style="display:block">${esc(LSRC[r.source]||'')}${r.caseId?' · '+esc(r.caseId):''}</span></td><td style="white-space:nowrap">${esc(r.loanId)}${r.product?`<span class="note" style="display:block">${esc(r.product)}</span>`:''}</td><td class="r">${inr(r.tos)}</td><td class="r">${inr(r.amount)}</td><td class="r"><b>${inr(balOf(r))}</b></td><td>${payBadge(s)}</td><td class="r">${s==='paid'?'':`<button class="btn" type="button" data-pay="${esc(r.id)}" style="min-height:36px;padding:6px 12px">Record payment</button>`}</td></tr>`}).join(''):'<tr><td colspan="7" class="note">No cases match. Clear the search or pick another filter.</td></tr>'}
+$('lgChips').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b){lgView.filter=b.dataset.f;renderLedger()}});
+$('lgQ').addEventListener('input',e=>{lgView.q=e.target.value;renderLedger()});
+$('lgBody').addEventListener('click',e=>{const p=e.target.closest('[data-pay]');if(p)return openPay(p.dataset.pay);const tr=e.target.closest('tr[data-lg]');if(tr){lgView.id=tr.dataset.lg;renderLedger();window.scrollTo(0,0)}});
+$('lgBack').addEventListener('click',()=>{lgView.id=null;renderLedger()});
+function renderLgCase(){const r=LG.find(x=>x.id===lgView.id);if(!r){lgView.id=null;return renderLedger()}
+ const s=lgStatus(r),paid=paidOf(r),pct=Math.min(100,Math.round(paid/r.amount*100)),sch=lgAlloc(r,0);
+ const pays=(r.payments||[]).slice().sort((a,b)=>b.date.localeCompare(a.date)||b.at-a.at);
+ $('lgCaseBody').innerHTML=`<div class="uhd"><div><h2>${esc(r.name)}</h2><div class="note">Loan ID ${esc(r.loanId)}${r.product?', '+esc(r.product):''}<span class="src">${esc(LSRC[r.source]||'')}</span></div></div><div>${payBadge(s)}</div></div>
+ <div class="lgrid"><div class="lstack">
+  <div class="lpanel"><h3>Payment</h3><dl class="facts"><dt>Settlement</dt><dd>${inr(r.amount)}</dd><dt>Received</dt><dd>${inr(paid)}</dd><dt>Balance</dt><dd>${inr(balOf(r))}</dd></dl>
+   <div class="lbar ${s==='partial'?'part':''}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Settlement collected"><i style="width:${pct}%"></i></div>
+   <div class="note">${pct}% of the settlement collected</div>
+   ${s==='paid'?'<p style="margin:14px 0 0;font-size:14px">Fully paid. No more payments can be recorded.</p>':`<button class="btn pri" type="button" data-pay="${esc(r.id)}" style="margin-top:14px;width:100%">Record payment</button>`}</div>
+  <div class="lpanel"><h3>Loan</h3><dl class="facts"><dt>Total outstanding</dt><dd>${inr(r.tos)}</dd>${r.branch?`<dt>Branch</dt><dd>${esc(r.branch)}</dd>`:''}</dl></div>
+ </div><div class="lstack">
+  <div class="lsec"><h3>Instalments</h3><div class="scroll"><table class="ct" style="min-width:600px"><thead><tr><th>Instalment</th><th>Due date</th><th class="r">Amount</th><th class="r">Paid</th><th class="r">Balance</th><th>Status</th></tr></thead><tbody>
+   ${sch.map(x=>`<tr style="cursor:default"><td>${x.no} of ${sch.length}</td><td style="white-space:nowrap">${fmtD(x.due)}</td><td class="r"><b>${inr(x.amount)}</b></td><td class="r">${inr(x.paid)}</td><td class="r">${inr(x.amount-x.paid)}</td><td>${payBadge(x.status)}</td></tr>`).join('')}
+   <tr class="lgtot" style="cursor:default"><td>Case total</td><td></td><td class="r">${inr(r.amount)}</td><td class="r">${inr(paid)}</td><td class="r">${inr(balOf(r))}</td><td>${payBadge(s)}</td></tr></tbody></table></div>
+   <p class="note" style="margin:8px 0 0">Payments are applied to the earliest unpaid instalment first.</p></div>
+  <div class="lpanel"><h3>Settlement offer</h3><dl class="facts"><dt>Settlement amount</dt><dd>${inr(r.amount)}</dd><dt>Waiver</dt><dd>${r.waiver}% of ${inr(r.tos)}</dd>
+   <dt>Payment type</dt><dd>${r.planType==='multi'?'Multishot · '+sch.length+' EMIs':'Single shot'}</dd>
+   ${r.caseId?`<dt>Settlement case</dt><dd>${esc(r.caseId)}</dd>`:''}${r.approvedBy&&r.approvedBy.length?`<dt>Approved by</dt><dd>${esc(r.approvedBy.join(', '))}</dd>`:''}
+   <dt>Added</dt><dd>${esc(LSRC[r.source]||'')}, ${fmtT(r.at)}${r.addedBy?` · ${esc(r.addedBy)}`:''}</dd></dl></div>
+  <div class="lsec"><h3>Payments</h3><div class="scroll"><table class="ct" style="min-width:700px"><thead><tr><th>Date</th><th class="r">Amount</th><th>Applied to</th><th>Mode</th><th>Reference</th><th>Remarks</th><th>Recorded by</th></tr></thead><tbody>
+   ${pays.length?pays.map(p=>`<tr style="cursor:default"><td style="white-space:nowrap">${fmtD(p.date)}</td><td class="r"><b>${inr(p.amount)}</b></td><td style="font-size:13px">${(p.allocation||[]).map(a=>`Instalment ${a.no}: ${inr(a.amount)}`).join('<br>')}</td><td>${esc(p.mode)}</td><td style="font-size:13px">${esc(p.ref)||'—'}</td><td style="font-size:13px">${esc(p.note)||'—'}</td><td style="font-size:13px">${esc(p.by||'—')}</td></tr>`).join(''):'<tr style="cursor:default"><td colspan="7" class="note">No payments recorded. The case stays Unpaid until one is.</td></tr>'}
+  </tbody></table></div></div>
+ </div></div>`;
+ $('lgCaseBody').querySelectorAll('[data-pay]').forEach(b=>b.addEventListener('click',()=>openPay(b.dataset.pay)))}
+// ---- record payment
+function closeLg(){$('lgLayer').innerHTML='';renderLedger()}
+function openPay(id){const r=LG.find(x=>x.id===id);if(!r)return;const sch=lgAlloc(r,0),nxt=sch.find(x=>x.status!=='paid'),sug=nxt?nxt.amount-nxt.paid:0,t=todayISO();
+ $('lgLayer').innerHTML=`<div class="scrim" id="lgScrim"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="payT">
+  <h2 id="payT" style="font-size:20px;margin-bottom:4px">Record payment</h2><p class="note" style="margin:0 0 16px">${esc(r.name)}, Loan ID ${esc(r.loanId)}</p>
+  <div class="lsum"><div><b>${inr(r.amount)}</b><span>Settlement</span></div><div><b>${inr(paidOf(r))}</b><span>Received</span></div><div><b>${inr(balOf(r))}</b><span>Balance</span></div></div>
+  <form class="mform" id="pf" novalidate>
+   <label>Amount received (₹)<input name="amt" inputmode="numeric" value="${sug}"></label>
+   <label>Payment date<input type="date" name="dt" value="${t}" max="${t}"></label>
+   <label>Mode<select name="mode">${PMODES.map(m=>`<option>${m}</option>`).join('')}</select></label>
+   <label>Reference number<input name="ref" placeholder="UTR, receipt or cheque no."></label>
+   <label class="wide">Remarks (optional)<input name="note"></label>
+   <p class="err wide" id="perr" style="margin:0"></p><div class="wide" id="pnext"></div>
+   <div class="wide" style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" id="pcancel">Cancel</button><button class="btn pri" type="submit">Record payment</button></div>
+  </form></div></div>`;
+ const f=$('pf'),amt=f.elements.amt;
+ const preview=()=>{const a=nnum(amt.value);if(!(a>0)||a>balOf(r)){$('pnext').innerHTML='';return}const nx=lgAlloc(r,a);
+  $('pnext').innerHTML=`<div class="note" style="margin-bottom:6px">After this payment</div><ul class="alloc">${nx.map((x,i)=>{const add=x.paid-sch[i].paid;return `<li><span>Instalment ${x.no}, ${inr(x.amount)}${add>0?` <span class="note">(+${inr(add)})</span>`:''}</span>${payBadge(x.status)}</li>`}).join('')}<li class="case"><span>Case</span>${payBadge(stOf(paidOf(r)+a,r.amount))}</li></ul>`};
+ amt.addEventListener('input',preview);preview();
+ $('pcancel').addEventListener('click',closeLg);$('lgScrim').addEventListener('click',e=>{if(e.target.id==='lgScrim')closeLg()});
+ f.addEventListener('submit',e=>{e.preventDefault();const a=nnum(amt.value),d=f.elements.dt.value,fail=m=>{$('perr').textContent=m};
+  if(!(a>0))return fail('Enter the amount received.');if(a>balOf(r))return fail(`That's more than the balance of ${inr(balOf(r))}. Enter ${inr(balOf(r))} or less.`);
+  if(!d)return fail('Pick the payment date.');if(d>todayISO())return fail('The payment date can\'t be in the future.');
+  const before=lgStatus(r),nx=lgAlloc(r,a),allocation=nx.map((x,i)=>({no:x.no,amount:x.paid-sch[i].paid})).filter(x=>x.amount>0);
+  r.payments.push({id:'p'+Date.now(),allocation,amount:a,date:d,mode:f.elements.mode.value,ref:f.elements.ref.value.trim(),note:f.elements.note.value.trim(),by:me()?uName(me()):'',at:Date.now()});
+  saveLG();closeLg();const after=lgStatus(r);toast(`Payment of ${inr(a)} recorded.${after!==before?' Status changed to '+PAYL[after]+'.':''}`)});
+ amt.focus();amt.select()}
+// ---- add settlement case (manual)
+let addSt=null;
+$('lgAdd').addEventListener('click',openAddCase);
+function openAddCase(){addSt={loan:null,rows:[]};
+ const sug=LOANS.filter(l=>!LG.some(r=>r.loanId===l.id)).slice(0,5);
+ $('lgLayer').innerHTML=`<div class="scrim" id="addScrim"><div class="modal lg" role="dialog" aria-modal="true" aria-labelledby="addT">
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2 id="addT" style="font-size:20px;margin-bottom:4px">Add settlement case</h2><p class="note" style="margin:0 0 16px">For a pre-approved settlement. Enter the loan ID to fetch the customer's details.</p></div><button class="btn" type="button" id="aclose">Cancel</button></div>
+  <form id="af" novalidate><div class="mform" style="grid-template-columns:1fr auto;align-items:end"><label>Loan ID<input name="loan" autocomplete="off" placeholder="e.g. ${esc(sug[0]?sug[0].id:'UVL-2024-018742')}"></label><button class="btn" type="button" id="fetchBtn">Fetch details</button></div>
+  ${sug.length?`<p class="note" style="margin:8px 0 0">Loans from Data management: ${sug.map(l=>`<button type="button" class="lnk" data-loan="${esc(l.id)}" style="min-height:0">${esc(l.id)}</button>`).join(', ')}</p>`:''}
+  <div id="fetched"></div></form></div></div>`;
+ const f=$('af'),li=f.elements.loan;
+ $('aclose').addEventListener('click',closeLg);$('addScrim').addEventListener('click',e=>{if(e.target.id==='addScrim')closeLg()});
+ $('fetchBtn').addEventListener('click',fetchLoan);
+ f.querySelectorAll('[data-loan]').forEach(b=>b.addEventListener('click',()=>{li.value=b.dataset.loan;fetchLoan()}));
+ li.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();fetchLoan()}});
+ li.addEventListener('input',()=>{if(addSt.loan&&li.value.trim().toUpperCase()!==addSt.loan.id.toUpperCase()){addSt.loan=null;$('fetched').innerHTML=''}});
+ f.addEventListener('submit',e=>{e.preventDefault();addSt.loan?saveLgCase():fetchLoan()});li.focus()}
+const errP=m=>`<p class="err" style="margin:12px 0 0">${esc(m)}</p>`;
+function fetchLoan(){const id=$('af').elements.loan.value.trim().toUpperCase(),box=$('fetched');
+ if(!id){box.innerHTML=errP('Enter a loan ID.');return}
+ if(LG.some(r=>r.loanId.toUpperCase()===id)){box.innerHTML=errP(`A settlement case already exists for ${id}.`);return}
+ const L=LOANS.find(l=>l.id.toUpperCase()===id);if(!L){box.innerHTML=errP(`No loan found with ID ${id}. Upload it in Data management first.`);return}
+ addSt.loan={...L,tos:totOf(L)};addSt.rows=[{amount:'',date:''}];drawFetched()}
+function drawFetched(){const L=addSt.loan;
+ $('fetched').innerHTML=`<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--line)">
+  <div class="lsum"><div><b>${esc(L.name)}</b><span>Customer name</span></div><div><b>${inr(L.tos)}</b><span>Total outstanding</span></div></div>
+  <div class="mform" style="align-items:end"><label>Settlement amount (₹)<input name="amt" inputmode="numeric" autocomplete="off"></label><div class="note" id="waiv" style="padding-bottom:12px"></div></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px"><b>Instalments</b><button type="button" class="btn" id="addRow">Add instalment</button></div>
+  <div id="rows"></div><div id="itot" class="ptot"></div><div id="aerr"></div>
+  <div style="display:flex;justify-content:flex-end;margin-top:18px"><button class="btn pri" type="submit">Add case</button></div></div>`;
+ $('af').elements.amt.addEventListener('input',updTotals);
+ $('addRow').addEventListener('click',()=>{const r=addSt.rows;if(r.length>=3)return;const last=r[r.length-1],left=nnum($('af').elements.amt.value)-r.reduce((a,x)=>a+(nnum(x.amount)||0),0);
+  let due='';if(last&&last.date){const d=new Date(last.date+'T00:00');d.setMonth(d.getMonth()+1);due=isoOf(d)}r.push({amount:left>0?String(left):'',date:due});drawRows()});
+ drawRows();$('af').elements.amt.focus()}
+function drawRows(){const n=addSt.rows.length;
+ $('rows').innerHTML=addSt.rows.map((r,i)=>`<div class="emi"><span class="no">${i+1}</span><label>Amount (₹)<input data-i="${i}" data-k="amount" inputmode="numeric" value="${esc(r.amount)}"></label><label>Due date<input type="date" data-i="${i}" data-k="date" value="${esc(r.date)}"></label><button type="button" class="btn" data-rm="${i}" ${n===1?'disabled':''}>Remove</button></div>`).join('');
+ $('rows').querySelectorAll('input').forEach(inp=>inp.addEventListener('input',()=>{addSt.rows[+inp.dataset.i][inp.dataset.k]=inp.value;updTotals()}));
+ $('rows').querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{addSt.rows.splice(+b.dataset.rm,1);drawRows()}));
+ $('addRow').disabled=n>=3;updTotals()}
+function updTotals(){const L=addSt.loan,st=nnum($('af').elements.amt.value),sum=addSt.rows.reduce((a,x)=>a+(nnum(x.amount)||0),0);
+ $('waiv').textContent=st>0&&st<L.tos?`Waiver ${r2((L.tos-st)/L.tos*100)}%, ${inr(L.tos-st)} off the outstanding`:'';
+ const d=(st>0?st:0)-sum;$('itot').innerHTML=`Instalments total <b>${inr(sum)}</b>${st>0?` of ${inr(st)}${d>0?`, <span style="color:var(--warn)">${inr(d)} still to add</span>`:d<0?`, <span class="err">${inr(-d)} more than the settlement</span>`:', <span style="color:var(--ok)">matches the settlement</span>'}`:''}`}
+function saveLgCase(){const L=addSt.loan,st=nnum($('af').elements.amt.value),fail=m=>{$('aerr').innerHTML=errP(m)};
+ if(!(st>0))return fail('Enter the settlement amount.');if(st>=L.tos)return fail(`Settlement amount must be less than the total outstanding of ${inr(L.tos)}.`);
+ const rows=addSt.rows;for(let i=0;i<rows.length;i++){if(!(nnum(rows[i].amount)>0)||!rows[i].date)return fail(`Instalment ${i+1} needs an amount and a due date.`);if(i&&rows[i].date<=rows[i-1].date)return fail(`Instalment ${i+1} must be due after instalment ${i}.`)}
+ const sum=rows.reduce((a,x)=>a+nnum(x.amount),0);if(Math.abs(sum-st)>0.5)return fail(`Instalments add up to ${inr(sum)}. They must add up to the settlement amount of ${inr(st)}.`);
+ const r={id:'LG-M'+Date.now().toString(36),caseId:null,loanId:L.id,name:L.name,product:L.product,branch:L.branch,tos:L.tos,amount:st,waiver:r2((L.tos-st)/L.tos*100),planType:rows.length>1?'multi':'single',schedule:rows.map((x,i)=>({no:i+1,due:x.date,amount:nnum(x.amount)})),payments:[],source:'manual',addedBy:me()?uName(me()):'',approvedBy:[],at:Date.now()};
+ LG.unshift(r);saveLG();addSt=null;lgView.id=r.id;closeLg();window.scrollTo(0,0);toast(`Settlement case added for ${L.name}. Status: Unpaid.`)}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('lgLayer').innerHTML)closeLg()});
+
+// ================= Signed-in user (prototype) =================
+let meId=null;try{meId=localStorage.getItem('sac-me')}catch(e){}
+function me(){const act=users.filter(u=>u.status==='Active');return act.find(u=>u.id===meId)||act.find(u=>u.role==='Settlement maker')||act[0]||null}
+function isMaker(){const u=me();return !u||u.role==='Settlement maker'}
+function renderMe(){const u=me(),act=users.filter(x=>x.status==='Active');
+ $('meSel').innerHTML=['Settlement maker','Settlement checker'].map(r=>`<optgroup label="${r}s">${act.filter(x=>x.role===r).map(x=>`<option value="${esc(x.id)}"${u&&x.id===u.id?' selected':''}>${esc(uName(x))} · ${esc(x.des)}</option>`).join('')}</optgroup>`).join('');
+ $('meRole').textContent=u?u.role:''}
+$('meSel').addEventListener('change',e=>{meId=e.target.value;try{localStorage.setItem('sac-me',meId)}catch(_){}renderMe();updateBadge();showTab()});
+
+// ================= Communications (SMS through the lender's own vendor) =================
+const PROV={MSG91:{url:'https://control.msg91.com/api/v5/flow/',dlr:'msg91'},Gupshup:{url:'https://enterprise.smsgupshup.com/GatewayAPI/rest',dlr:'gupshup'}};
+const EVENTS={case_approved:{label:'Case approved',desc:'A settlement case gets its final approval and moves to customer consent.',to:'Customer — MOBILE_NUMBER from Settlement eligible cases'}};
+const SMS_LANGS=['English','Hindi','Marathi','Gujarati','Tamil','Telugu','Kannada','Malayalam','Bengali','Punjabi','Odia'];
+const ddmmm=iso=>{if(!iso)return '';const [y,m,d]=iso.split('-').map(Number);return String(d).padStart(2,'0')+'-'+MON3[m-1]+'-'+y};
+const amt=n=>Math.round(n).toLocaleString('en-IN');
+const firstPay=c=>c.plan&&c.plan.emis&&c.plan.emis[0]||null;
+// Platform data a template variable can be filled with.
+const VFIELDS=[
+ ['customer_name','Customer name',c=>c.loan.name],
+ ['first_name','Customer first name',c=>c.loan.first_name||String(c.loan.name||'').split(' ')[0]],
+ ['loan_id','Loan ID',c=>c.loan.id],
+ ['case_id','Settlement case ID',c=>c.id],
+ ['settlement_amount','Settlement amount',c=>amt(c.fs)],
+ ['total_outstanding','Total outstanding',c=>amt(c.tot)],
+ ['waiver_amount','Total waiver',c=>amt(c.tw)],
+ ['plan_type','Payment plan',c=>c.plan&&c.plan.type==='multi'?(c.plan.emis.length+' EMIs'):'One-time payment'],
+ ['first_amount','First payment amount',c=>{const e=firstPay(c);return e?amt(e.amount):''}],
+ ['first_due','First payment due date',c=>{const e=firstPay(c);return e?ddmmm(e.due):''}],
+ ['payments','Number of payments',c=>c.plan&&c.plan.emis?String(c.plan.emis.length):'1'],
+ ['payment_link','Payment link (PAYMENT_LINK)',c=>c.loan.payment_link||''],
+ ['approved_by','Final approver',c=>{const h=[...c.history].reverse().find(x=>evKind(x)==='approved');return h?(h.by||h.who):''}]];
+const VF=Object.fromEntries(VFIELDS.map(v=>[v[0],v]));
+const vCount=b=>(String(b||'').match(/\{#var#\}/gi)||[]).length;
+const isUni=s=>/[^\x00-\x7F₹]/.test(s)||/₹/.test(s);
+function smsParts(text,uni){const n=[...text].length;if(uni)return {n,parts:n<=70?1:Math.ceil(n/67),per:70};return {n,parts:n<=160?1:Math.ceil(n/153),per:160}}
+function render(t,c){const vals=(t.vars||[]).map(k=>VF[k]?String(VF[k][2](c)??''):'');let i=0;
+ const text=String(t.body||'').replace(/\{#var#\}/gi,()=>vals[i++]??'');return {text,vals}}
+
+const ld=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k)||'null');return Array.isArray(v)?v:d}catch(e){return d}};
+const sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let CV=ld('sac-cm-vendors',[{id:'V1',provider:'MSG91',name:'MSG91 – Collections',status:'Active',route:'4',url:PROV.MSG91.url,pe:'1101458320000012345',sender:'SMPLBK',secret:{authkey:'••••••••••••3f9a'},secretSet:true,updated:'2 Dec 2026',sample:true}]);
+let CT=ld('sac-cm-templates',[
+ {id:'T1',name:'Settlement approved – English',vendorId:'V1',dlt:'1107170234567890123',vtpl:'6571a2f3d6fc0559a7316b22',sender:'SMPLBK',cat:'Service Implicit',ctype:'Text',lang:'English',
+  body:'Dear {#var#}, your settlement for loan {#var#} is approved at Rs {#var#}. Please pay Rs {#var#} by {#var#}. Pay here: {#var#} - Sample Bank',
+  vars:['first_name','loan_id','settlement_amount','first_amount','first_due','payment_link'],event:'case_approved',status:'Active',sample:true},
+ {id:'T2',name:'Settlement approved – Hindi',vendorId:'V1',dlt:'1107170234567890456',vtpl:'6571a2f3d6fc0559a7316c09',sender:'SMPLBK',cat:'Service Implicit',ctype:'Unicode',lang:'Hindi',
+  body:'प्रिय {#var#}, आपके लोन {#var#} का सेटलमेंट Rs {#var#} पर स्वीकृत हो गया है। कृपया {#var#} तक Rs {#var#} का भुगतान करें: {#var#} - Sample Bank',
+  vars:['first_name','loan_id','settlement_amount','first_due','first_amount','payment_link'],event:'case_approved',status:'Active',sample:true}]);
+let CL=ld('sac-cm-log',[]);
+const saveCM=()=>{sv('sac-cm-vendors',CV);sv('sac-cm-templates',CT);sv('sac-cm-log',CL)};
+const vById=id=>CV.find(v=>v.id===id);
+const maskMob=m=>{const s=String(m||'');return s.length===10?s.slice(0,2)+'XXXXXX'+s.slice(8):s};
+const dlrURL=v=>`https://api.example.com/webhooks/sms/${PROV[v.provider||'MSG91'].dlr}/samplebank/${(v.id||'new').toLowerCase()}`;
+
+// Pick the template for an event: the customer's preferred language first, then English, then any.
+function pickTemplate(event,loan){const ok=CT.filter(t=>t.event===event&&t.status==='Active'&&vById(t.vendorId)&&vById(t.vendorId).status==='Active');
+ const pl=String(loan.preferred_language||'').trim().toLowerCase();
+ return ok.find(t=>t.lang.toLowerCase()===pl)||ok.find(t=>t.lang==='English')||ok[0]||null}
+function apiRequest(v,t,mobile,text,vals){
+ if(v.provider==='MSG91')return `POST ${v.url}\nauthkey: ${v.secret&&v.secret.authkey?'••••'+String(v.secret.authkey).slice(-4):'••••'}\ncontent-type: application/json\n\n`+JSON.stringify({template_id:t.vtpl,short_url:'0',recipients:[Object.fromEntries([['mobiles','91'+mobile],...vals.map((x,i)=>['var'+(i+1),x])])]},null,2)+`\n\n# MSG91 template ${t.vtpl} is mapped to DLT template ${t.dlt}, sender ${t.sender}, PE ID ${v.pe}`;
+ const q={method:'SendMessage',send_to:'91'+mobile,msg:text,msg_type:t.ctype==='Unicode'?'Unicode_text':'TEXT',userid:v.secret&&v.secret.userid||'',auth_scheme:'plain',password:'••••',v:'1.1',format:'json',mask:t.sender,principalEntityId:v.pe,dltTemplateId:t.dlt};
+ return `POST ${v.url}\ncontent-type: application/x-www-form-urlencoded\n\n`+Object.entries(q).map(([k,x])=>k+'='+(k==='password'?x:encodeURIComponent(x))).join('\n&')}
+
+// Called by the platform when an event happens. In the prototype the vendor call is simulated and logged.
+function fireEvent(event,c0){if(!EVENTS[event])return null;const c={...c0,loan:{...c0.loan,...(LOANS.find(x=>x.id===c0.loan.id)||{})}};
+ const t=pickTemplate(event,c.loan);if(!t)return null;const v=vById(t.vendorId),mobile=String(c.loan.mobile||'');
+ const {text,vals}=render(t,c);let reason='';
+ if(!/^[6-9]\d{9}$/.test(mobile))reason='Customer has no valid MOBILE_NUMBER in the upload';
+ else{const bad=vals.findIndex(x=>x==='');const long=vals.findIndex(x=>[...x].length>30);
+  if(bad>=0)reason=`Variable ${bad+1} (${VF[t.vars[bad]]?VF[t.vars[bad]][1]:'not mapped'}) has no value for this case`;
+  else if(long>=0)reason=`Variable ${long+1} is longer than 30 characters; DLT would reject the message`}
+ const e={id:'M'+Date.now().toString(36),at:now(),event,caseId:c.id,loanId:c.loan.id,name:c.loan.name,mobile,tplId:t.id,tplName:t.name,dlt:t.dlt,vendor:v.name,provider:v.provider,sender:t.sender,text,
+  status:reason?'Failed':'Submitted',reason,ref:reason?'':(v.provider==='MSG91'?'3165'+Math.random().toString(16).slice(2,14):String(Date.now())+'-'+Math.floor(Math.random()*1e6)),req:apiRequest(v,t,mobile,text,vals)};
+ CL.unshift(e);saveCM();return e}
+
+// ---------- vendor integrations
+let cvEdit=null;
+const showCV=w=>{$('cvList').hidden=w!=='list';$('cvForm').hidden=w!=='form';window.scrollTo(0,0)};
+function renderCV(){showCV('list');$('cvBody').innerHTML=CV.map(v=>`<tr data-id="${esc(v.id)}"><td class="nm"><button type="button" class="lnk">${esc(v.name)}</button><span>Updated ${esc(v.updated||'—')}</span></td><td>${esc(v.provider)}</td><td>${esc(v.sender)}</td><td>${esc(v.pe)}</td><td>${v.secretSet?'Saved':'<span class="err">Missing</span>'}</td><td><span class="pill st-${esc(v.status)}">${esc(v.status)}</span></td></tr>`).join('')
+ ||'<tr><td colspan="6" class="note">No integrations yet. Add the lender\'s MSG91 or Gupshup account.</td></tr>'}
+$('cvBody').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]');if(tr)openCV(tr.dataset.id)});
+$('cvNew').addEventListener('click',()=>openCV(null));
+$('cvBack').addEventListener('click',renderCV);$('cvCancel').addEventListener('click',renderCV);
+const cvProv=()=>{const r=document.querySelector('input[name=cvp]:checked');return r?r.value:''};
+function cvSync(){const p=cvProv();$('cv-msg91').style.display=p==='MSG91'?'contents':'none';$('cv-gs').style.display=p==='Gupshup'?'contents':'none';
+ if(p&&(!$('cv-url').value||Object.values(PROV).some(x=>x.url===$('cv-url').value)))$('cv-url').value=PROV[p].url;
+ $('cv-dlr').value=dlrURL({provider:p||'MSG91',id:cvEdit||'new'})}
+document.querySelectorAll('input[name=cvp]').forEach(r=>r.addEventListener('change',cvSync));
+document.querySelectorAll('[data-peek]').forEach(b=>b.addEventListener('click',()=>{const i=$(b.dataset.peek);i.type=i.type==='password'?'text':'password';b.textContent=i.type==='password'?'Show':'Hide'}));
+$('cv-dlrcp').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('cv-dlr').value);toast('Webhook URL copied')}catch(e){$('cv-dlr').select()}});
+function clearErr(form){form.querySelectorAll('.f').forEach(f=>{f.classList.remove('bad');const m=f.querySelector('.em');if(m)m.textContent=''})}
+function setErr(id,msg){const el=$(id),f=el.closest('.f');f.classList.add('bad');f.querySelector('.em').textContent=msg}
+function openCV(id){cvEdit=id;const v=id?vById(id):null;clearErr($('cvF'));$('cv-tmsg').textContent='';
+ $('cvFT').textContent=v?'Edit integration':'Add integration';$('cvDel').hidden=!v;
+ document.querySelectorAll('input[name=cvp]').forEach(r=>{r.checked=v?r.value===v.provider:false;r.disabled=!!v});
+ $('cv-name').value=v?v.name:'';$('cv-status').value=v?v.status:'Active';$('cv-route').value=v?v.route||'4':'4';$('cv-url').value=v?v.url:'';
+ $('cv-pe').value=v?v.pe:'';$('cv-sender').value=v?v.sender:'';
+ $('cv-authkey').value='';$('cv-pass').value='';$('cv-userid').value=v&&v.secret&&v.secret.userid||'';
+ $('cv-authkey').placeholder=v&&v.provider==='MSG91'?'Saved — enter a new key to replace it':'From MSG91 → Authkey';
+ $('cv-pass').placeholder=v&&v.provider==='Gupshup'?'Saved — enter a new password to replace it':'';
+ cvSync();showCV('form')}
+function cvValidate(){const p=cvProv(),v=cvEdit?vById(cvEdit):null;clearErr($('cvF'));let ok=true;const bad=(id,m)=>{setErr(id,m);ok=false};
+ if(!p){$('cv-prov').closest('.f').classList.add('bad');$('cv-prov').closest('.f').querySelector('.em').textContent='Choose the provider';ok=false}
+ if(!$('cv-name').value.trim())bad('cv-name','Enter a name for this integration');
+ else if(CV.some(x=>x.id!==cvEdit&&x.name.toLowerCase()===$('cv-name').value.trim().toLowerCase()))bad('cv-name','Another integration has this name');
+ if(p==='MSG91'&&!$('cv-authkey').value.trim()&&!(v&&v.secretSet))bad('cv-authkey','Enter the MSG91 auth key');
+ if(p==='Gupshup'){if(!/^\d{6,12}$/.test($('cv-userid').value.trim()))bad('cv-userid','Enter the numeric Gupshup user ID');if(!$('cv-pass').value&&!(v&&v.secretSet))bad('cv-pass','Enter the Gupshup password')}
+ if(!/^https:\/\/\S+$/i.test($('cv-url').value.trim()))bad('cv-url','Enter an https:// URL');
+ if(!/^\d{15,20}$/.test($('cv-pe').value.trim()))bad('cv-pe','PE ID is a 15–20 digit number from the DLT portal');
+ if(!/^[A-Za-z]{6}$/.test($('cv-sender').value.trim()))bad('cv-sender','Sender ID is exactly 6 letters');
+ if(!ok){const f=$('cvF').querySelector('.f.bad input,.f.bad select');if(f)f.focus()}return ok}
+$('cvF').addEventListener('submit',e=>{e.preventDefault();if(!cvValidate())return;const p=cvProv(),old=cvEdit?vById(cvEdit):null;
+ const secret=old?{...old.secret}:{};if(p==='MSG91'&&$('cv-authkey').value.trim())secret.authkey='••••••••••••'+$('cv-authkey').value.trim().slice(-4);
+ if(p==='Gupshup'){secret.userid=$('cv-userid').value.trim();if($('cv-pass').value)secret.password='set'}
+ const o={provider:p,name:$('cv-name').value.trim(),status:$('cv-status').value,route:$('cv-route').value,url:$('cv-url').value.trim(),pe:$('cv-pe').value.trim(),sender:$('cv-sender').value.trim().toUpperCase(),secret,secretSet:true,updated:now()};
+ if(old)Object.assign(old,o);else CV.push({id:'V'+Date.now().toString(36),...o});saveCM();toast(old?'Integration updated':'Integration added');renderCV()});
+$('cvDel').addEventListener('click',()=>{const v=vById(cvEdit),used=CT.filter(t=>t.vendorId===cvEdit).length;
+ if(used){$('cv-tmsg').innerHTML=`<span class="err">${used} template${used>1?'s use':' uses'} this integration. Move or delete ${used>1?'them':'it'} first.</span>`;return}
+ if(!confirm('Delete '+v.name+'?'))return;CV=CV.filter(x=>x.id!==cvEdit);saveCM();renderCV()});
+
+// ---------- DLT templates
+let ctEdit=null,ctVars=[];
+const showCT=w=>{$('ctList').hidden=w!=='list';$('ctForm').hidden=w!=='form';window.scrollTo(0,0)};
+function renderCT(){showCT('list');$('ctBody').innerHTML=CT.map(t=>{const v=vById(t.vendorId);return `<tr data-id="${esc(t.id)}"><td class="nm"><button type="button" class="lnk">${esc(t.name)}</button><span>${vCount(t.body)} variable${vCount(t.body)===1?'':'s'}</span></td><td>${esc(t.dlt)}</td><td>${v?esc(v.name):'<span class="err">Missing</span>'}</td><td>${esc(t.sender)}</td><td>${esc(t.cat)}</td><td>${esc(t.lang)}</td><td>${t.event?esc(EVENTS[t.event].label):'<span class="note">—</span>'}</td><td><span class="pill st-${esc(t.status)}">${esc(t.status)}</span></td></tr>`}).join('')
+ ||'<tr><td colspan="8" class="note">No templates yet.</td></tr>'}
+$('ctBody').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]');if(tr)openCT(tr.dataset.id)});
+$('ctNew').addEventListener('click',()=>{if(!CV.length){toast('Add a vendor integration first');location.hash='#cvend';return}openCT(null)});
+$('ctBack').addEventListener('click',renderCT);$('ctCancel').addEventListener('click',renderCT);
+$('ct-lang').innerHTML=SMS_LANGS.map(l=>`<option>${l}</option>`).join('');
+function ctVendorSync(setSender){const v=vById($('ct-vendor').value);$('ct-pe').value=v?v.pe:'';$('ct-vtpl-f').hidden=!v||v.provider!=='MSG91';
+ if(setSender&&v)$('ct-sender').value=v.sender;ctPreview()}
+$('ct-vendor').addEventListener('change',()=>ctVendorSync(true));
+function ctVmap(){const n=vCount($('ct-body').value);ctVars=Array.from({length:n},(_,i)=>ctVars[i]||'');
+ $('ct-vmap').innerHTML=n?ctVars.map((k,i)=>`<div><b>Variable ${i+1}</b><select data-v="${i}" aria-label="Variable ${i+1}"><option value="">Select platform data</option>${VFIELDS.map(f=>`<option value="${f[0]}"${f[0]===k?' selected':''}>${esc(f[1])}</option>`).join('')}</select><span class="note">${k&&sampleCase()?esc(VF[k][2](sampleCase())||'(empty for sample)'):''}</span></div>`).join('')
+  :'<p class="note" style="margin:0">No {#var#} in the template text yet.</p>'}
+$('ct-vmap').addEventListener('change',e=>{const s=e.target.closest('[data-v]');if(s){ctVars[+s.dataset.v]=s.value;ctVmap();ctPreview()}});
+$('ct-body').addEventListener('input',()=>{ctVmap();ctPreview()});
+['ct-ctype','ct-sender'].forEach(id=>$(id).addEventListener('input',ctPreview));
+function sampleCase(){return cases.find(c=>['Consent','Accepted'].includes(c.status))||cases[0]||null}
+function ctPreview(){const c=sampleCase(),body=$('ct-body').value;
+ if(!body.trim()){$('ct-prev').innerHTML='<span class="note">The message appears here as the customer will see it.</span>';$('ct-meta').textContent='';$('ct-warn').innerHTML='';return}
+ const vals=ctVars.map(k=>k&&c?String(VF[k][2](c)||''):'');let i=0;
+ $('ct-prev').innerHTML=esc(body).replace(/\{#var#\}/gi,()=>{const k=ctVars[i],v=vals[i++];return k?`<mark>${esc(v||'('+VF[k][1]+')')}</mark>`:'<mark>{#var#}</mark>'});
+ const text=body.replace(/\{#var#\}/gi,(()=>{let j=0;return ()=>vals[j++]||''})()),uni=$('ct-ctype').value==='Unicode'||isUni(text),sp=smsParts(text,uni);
+ $('ct-meta').textContent=`${$('ct-sender').value.toUpperCase()||'SENDER'} · ${sp.n} characters · ${sp.parts} SMS part${sp.parts>1?'s':''} · ${uni?'Unicode':'GSM text'}`+(c?` · sample: ${c.id}`:'');
+ const w=[];if(isUni(body)&&$('ct-ctype').value!=='Unicode')w.push('The text has non-English characters — set Content type to Unicode.');
+ vals.forEach((v,k)=>{if([...v].length>30)w.push(`Variable ${k+1} is ${[...v].length} characters for the sample case; DLT allows 30.`)});
+ if(ctVars.some(k=>!k))w.push('Map every variable to platform data.');
+ $('ct-warn').innerHTML=w.map(x=>`<p class="box warn" style="margin-top:10px;font-size:13px">${esc(x)}</p>`).join('')}
+function openCT(id){ctEdit=id;const t=id?CT.find(x=>x.id===id):null;clearErr($('ctF'));$('ctFT').textContent=t?'Edit template':'Add template';$('ctDel').hidden=!t;
+ $('ct-vendor').innerHTML=CV.map(v=>`<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.provider)}${v.status==='Active'?'':' (inactive)'}</option>`).join('');
+ $('ct-name').value=t?t.name:'';$('ct-vendor').value=t?t.vendorId:CV[0].id;$('ct-dlt').value=t?t.dlt:'';$('ct-vtpl').value=t?t.vtpl||'':'';
+ $('ct-cat').value=t?t.cat:'';$('ct-ctype').value=t?t.ctype:'Text';$('ct-lang').value=t?t.lang:'English';$('ct-body').value=t?t.body:'';
+ $('ct-event').value=t?t.event||'':'case_approved';$('ct-status').value=t?t.status:'Active';ctVars=t?[...t.vars]:[];
+ ctVendorSync(!t);if(t)$('ct-sender').value=t.sender;ctVmap();ctPreview();showCT('form')}
+$('ctF').addEventListener('submit',e=>{e.preventDefault();clearErr($('ctF'));let ok=true;const bad=(id,m)=>{setErr(id,m);ok=false},v=vById($('ct-vendor').value);
+ if(!$('ct-name').value.trim())bad('ct-name','Enter a template name');
+ if(!v)bad('ct-vendor','Choose the vendor integration');
+ const dlt=$('ct-dlt').value.trim();if(!/^\d{15,20}$/.test(dlt))bad('ct-dlt','DLT template ID is a 15–20 digit number');
+ else if(CT.some(x=>x.id!==ctEdit&&x.dlt===dlt))bad('ct-dlt','Another template already uses this DLT template ID');
+ if(v&&v.provider==='MSG91'&&!$('ct-vtpl').value.trim())bad('ct-vtpl','Enter the MSG91 template ID');
+ if(!/^[A-Za-z]{6}$/.test($('ct-sender').value.trim()))bad('ct-sender','Sender ID is exactly 6 letters');
+ if(!$('ct-cat').value)bad('ct-cat','Choose the DLT category');
+ const body=$('ct-body').value.trim();if(!body)bad('ct-body','Paste the approved template text');
+ else if(/\{\s*#?\s*var\s*#?\s*\}/i.test(body.replace(/\{#var#\}/gi,'')))bad('ct-body','Write variables exactly as {#var#}');
+ if(ctVars.some(k=>!k)){$('ct-vmap-em').textContent='Map every variable to platform data';ok=false}
+ if(!ok){const f=$('ctF').querySelector('.f.bad input,.f.bad select,.f.bad textarea');if(f)f.focus();return}
+ const o={name:$('ct-name').value.trim(),vendorId:v.id,dlt,vtpl:v.provider==='MSG91'?$('ct-vtpl').value.trim():'',sender:$('ct-sender').value.trim().toUpperCase(),cat:$('ct-cat').value,ctype:$('ct-ctype').value,lang:$('ct-lang').value,body,vars:[...ctVars],event:$('ct-event').value,status:$('ct-status').value};
+ const old=ctEdit&&CT.find(x=>x.id===ctEdit);if(old)Object.assign(old,o);else CT.push({id:'T'+Date.now().toString(36),...o});saveCM();toast(old?'Template updated':'Template added');renderCT()});
+$('ctDel').addEventListener('click',()=>{const t=CT.find(x=>x.id===ctEdit);if(!confirm('Delete '+t.name+'?'))return;CT=CT.filter(x=>x.id!==ctEdit);saveCM();renderCT()});
+
+// ---------- log
+let clOpen=null;
+function renderCL(){$('clBody').innerHTML=CL.map(l=>`<tr data-id="${esc(l.id)}"><td style="white-space:nowrap">${esc(l.at)}</td><td>${esc(EVENTS[l.event]?EVENTS[l.event].label:l.event)}<span class="note" style="display:block">${esc(l.caseId)}</span></td><td class="nm"><b>${esc(l.name)}</b><span>${esc(l.loanId)}</span></td><td>${esc(maskMob(l.mobile))}</td><td>${esc(l.tplName)}<span class="note" style="display:block">DLT ${esc(l.dlt)}</span></td><td>${esc(l.vendor)}</td><td><span class="pill st-${esc(l.status)}">${l.status==='Submitted'?'Sent to '+esc(l.provider):'Failed'}</span></td></tr>`
+  +(clOpen===l.id?`<tr class="lgdet"><td colspan="7"><div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:18px" class="ctgrid"><div><div class="cmhead">MESSAGE · ${esc(l.sender)}</div><div class="smsprev" style="background:var(--card)">${esc(l.text)}</div>
+   ${l.reason?`<p class="box warn" style="font-size:13px">${esc(l.reason)}</p>`:`<p class="note" style="margin:8px 0 0">Vendor reference ${esc(l.ref)}. Delivery status arrives on the DLR webhook. (Simulated in the prototype.)</p>`}</div>
+   <div><div class="cmhead">API REQUEST${l.reason?' (NOT SENT)':''}</div><pre class="req">${esc(l.req)}</pre></div></div></td></tr>`:'')).join('')
+ ||'<tr><td colspan="7" class="note">No messages yet. An SMS is sent when a case is fully approved.</td></tr>'}
+$('clBody').addEventListener('click',e=>{const tr=e.target.closest('tr[data-id]');if(tr){clOpen=clOpen===tr.dataset.id?null:tr.dataset.id;renderCL()}});
+
+renderMe();updateBadge();showTab();
+}
+</script>
+</body>
+</html>

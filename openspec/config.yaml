@@ -1,0 +1,36 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  ClearX: Settlement Approvals Platform (MVP, local). Internal lender tool. A borrower cannot repay in full;
+  the company accepts less (a settlement) and waives the rest. Bigger waivers need more senior approval.
+  Approved settlements are accepted by the customer, then tracked in a ledger until paid.
+
+  Source documents (read before every change):
+  - docs/architecture.md (data model, statuses, API list)
+  - docs/mvp-build-guide.md (decisions, order of work, acceptance checks; sections 4.x are the business-rule contract)
+  - docs/Settlement Approvals Prototype.html (UI reference)
+
+  Fixed tech stack (do not substitute): JavaScript (ESM), Node 20+. Server: Express 4, Prisma, PostgreSQL 16, Zod,
+  jsonwebtoken, bcryptjs, multer, exceljs. Client: React + Vite, Ant Design 5, React Router, TanStack Query, axios.
+  Tests: Vitest, supertest. No Redis/queues, no TypeScript in MVP.
+
+  Conventions: /server/src/modules/<module>/{routes,service,schema,*.test}.js ; /client/src/{pages,components,api}.
+  Route handlers are thin (validate with Zod -> service -> JSON); business rules live in services.
+  Every state-changing action runs in ONE DB transaction and writes an audit_logs row in that same transaction.
+  Money: NUMERIC(14,2) in DB; integer paise in code via shared helpers; never float maths on money.
+  Role checks happen on the SERVER for every endpoint. Error shape: { error: { code, message, details } }.
+  Config only from environment variables. Fake data only; never real customer data.
+
+  Domain rules that must always hold: a maker cannot approve their own case; an approver acts only on a case whose
+  CURRENT level has a pending step for THEIR designation; reject and send-back require a comment; one open case per
+  loan; audit_logs is append-only (DB trigger); a case stores the policy version used at creation; waiver
+  percentages are always computed on the server.
+
+  Out of scope for MVP: SSO, real SMS/email, cloud hosting, Redis/queues, plain-English policy parsing.
+
+rules:
+  specs:
+    - Every requirement uses SHALL/MUST and has at least one #### Scenario with WHEN/THEN.
+  tasks:
+    - Put test tasks before the implementation they test for rule engine, state machine, payment allocation and upload validation.
