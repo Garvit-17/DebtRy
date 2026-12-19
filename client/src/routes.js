@@ -8,7 +8,14 @@ export const NAV_ITEMS = [
   },
   { key: '/ledger', label: 'Settlement ledger', title: 'Settlement ledger', roles: ['maker'] },
   { key: '/users', label: 'Users', title: 'Users', roles: ['admin'], real: true },
-  { key: '/data', label: 'Data management', title: 'Data management', roles: ['admin'] },
+  {
+    key: '/data',
+    label: 'Data management',
+    title: 'Data management',
+    roles: ['admin'],
+    real: true,
+  },
+  { key: '/loans', label: 'Loans', title: 'Loans', roles: ['maker', 'admin'], real: true },
 ];
 
 export const navFor = (role) => NAV_ITEMS.filter((i) => i.roles.includes(role));

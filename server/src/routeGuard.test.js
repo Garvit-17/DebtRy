@@ -10,7 +10,7 @@ describe('route guard', () => {
   it('every route except /health and POST /auth/login requires authentication', () => {
     const app = createApp({ config, db: createFakeDb(), checkDb: async () => {} });
     const { problems, inspected } = findUnprotectedRoutes(app);
-    expect(inspected).toBeGreaterThanOrEqual(6); // guards against a vacuous pass
+    expect(inspected).toBeGreaterThanOrEqual(15); // guards against a vacuous pass; covers auth/users/audit/uploads/loans
     expect(problems).toEqual([]);
   });
 

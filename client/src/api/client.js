@@ -35,3 +35,16 @@ export function apiError(error) {
     details: e?.details ?? [],
   };
 }
+
+// Downloads a file from the API with the auth header attached (a plain <a href> can't send it).
+export async function downloadFile(path, fileName) {
+  const res = await api.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

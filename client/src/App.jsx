@@ -5,6 +5,9 @@ import NotFound from './pages/NotFound.jsx';
 import Login from './pages/Login.jsx';
 import Users from './pages/Users.jsx';
 import UserCreate from './pages/UserCreate.jsx';
+import DataManagement from './pages/DataManagement.jsx';
+import LoanUpload from './pages/LoanUpload.jsx';
+import Loans from './pages/Loans.jsx';
 import { RequireAuth, RequireRole } from './auth/guards.jsx';
 import { useAuth } from './auth/AuthContext.jsx';
 import { NAV_ITEMS, homeFor } from './routes.js';
@@ -23,12 +26,20 @@ export default function App() {
           <Route index element={<Home />} />
           {NAV_ITEMS.map((item) => (
             <Route key={item.key} element={<RequireRole roles={item.roles} />}>
-              {item.key === '/users' ? (
+              {item.key === '/users' && (
                 <>
                   <Route path="/users" element={<Users />} />
                   <Route path="/users/new" element={<UserCreate />} />
                 </>
-              ) : (
+              )}
+              {item.key === '/data' && (
+                <>
+                  <Route path="/data" element={<DataManagement />} />
+                  <Route path="/data/loan/upload" element={<LoanUpload />} />
+                </>
+              )}
+              {item.key === '/loans' && <Route path="/loans" element={<Loans />} />}
+              {!item.real && (
                 <Route path={`${item.key}/*`} element={<Placeholder title={item.title} />} />
               )}
             </Route>

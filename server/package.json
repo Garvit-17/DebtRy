@@ -14,15 +14,18 @@
     "prisma": "node --env-file=../.env ../node_modules/prisma/build/index.js",
     "migrate": "npm run prisma -- migrate dev",
     "migrate:deploy": "npm run prisma -- migrate deploy",
-    "seed": "node --env-file=../.env prisma/seed.js"
+    "seed": "node --env-file=../.env prisma/seed.js",
+    "sample-data": "node scripts/generate-sample-data.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "express": "^4.22.3",
     "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

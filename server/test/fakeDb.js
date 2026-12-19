@@ -1,5 +1,5 @@
 // Minimal in-memory stand-in for the Prisma client, used by unit tests (no database needed).
-// Supports only the calls the services make. Real DB behaviour is verified once Neon is connected.
+// Supports only the calls the services make. Real DB behaviour is verified against local Postgres.
 import { randomUUID } from 'node:crypto';
 
 function matches(row, where = {}) {
@@ -15,6 +15,11 @@ function matches(row, where = {}) {
       }
       if ('in' in cond) return cond.in.includes(row[key]);
       if ('not' in cond) return row[key] !== cond.not;
+      if ('gte' in cond || 'lte' in cond) {
+        if ('gte' in cond && !(row[key] >= cond.gte)) return false;
+        if ('lte' in cond && !(row[key] <= cond.lte)) return false;
+        return true;
+      }
     }
     return row[key] === cond;
   });
@@ -27,86 +32,141 @@ function uniqueError(field) {
   return err;
 }
 
+// A generic in-memory table: enough Prisma-shaped methods for the services in this project.
+function makeTable(rows, { pk = 'id', genId = () => randomUUID(), uniqueFields = [], defaults = {} } = {}) {
+  const find = (where) => rows.find((r) => matches(r, where));
+  return {
+    async findUnique({ where }) {
+      const [k, v] = Object.entries(where)[0];
+      const row = rows.find((r) => r[k] === v);
+      return row ? { ...row } : null;
+    },
+    async findFirst({ where } = {}) {
+      const row = find(where);
+      return row ? { ...row } : null;
+    },
+    async findMany({ where, orderBy, skip = 0, take } = {}) {
+      let result = rows.filter((r) => matches(r, where)).map((r) => ({ ...r }));
+      if (orderBy) {
+        const [spec] = [].concat(orderBy);
+        const [field, dir] = Object.entries(spec)[0];
+        result.sort((a, b) => {
+          const av = a[field] instanceof Date ? a[field].getTime() : a[field];
+          const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
+          const cmp = av > bv ? 1 : av < bv ? -1 : 0;
+          return dir === 'desc' ? -cmp : cmp;
+        });
+      }
+      return result.slice(skip, take === undefined ? undefined : skip + take);
+    },
+    async count({ where } = {}) {
+      return rows.filter((r) => matches(r, where)).length;
+    },
+    async create({ data }) {
+      for (const f of uniqueFields) {
+        if (data[f] !== undefined && rows.some((r) => r[f] === data[f])) throw uniqueError(f);
+      }
+      const now = new Date();
+      const row = { [pk]: genId(), createdAt: now, updatedAt: now, ...defaults, ...data };
+      rows.push(row);
+      return { ...row };
+    },
+    async createMany({ data }) {
+      for (const d of data) {
+        const now = new Date();
+        rows.push({ [pk]: genId(), createdAt: now, updatedAt: now, ...defaults, ...d });
+      }
+      return { count: data.length };
+    },
+    async update({ where, data }) {
+      const row = find(where);
+      if (!row) throw new Error('Record not found');
+      for (const f of uniqueFields) {
+        if (f in data && rows.some((r) => r !== row && r[f] === data[f])) throw uniqueError(f);
+      }
+      Object.assign(row, data, { updatedAt: new Date() });
+      return { ...row };
+    },
+    async updateMany({ where, data }) {
+      const matched = rows.filter((r) => matches(r, where));
+      for (const row of matched) Object.assign(row, data, { updatedAt: new Date() });
+      return { count: matched.length };
+    },
+    async upsert({ where, create, update }) {
+      const row = find(where);
+      if (row) {
+        Object.assign(row, update, { updatedAt: new Date() });
+        return { ...row };
+      }
+      const now = new Date();
+      const created = { [pk]: genId(), createdAt: now, updatedAt: now, ...defaults, ...create };
+      rows.push(created);
+      return { ...created };
+    },
+  };
+}
+
 export function createFakeDb() {
   const db = {
     _users: [],
     _audit: [],
     _auditId: 1n,
-    user: {
-      async findUnique({ where }) {
-        const [k, v] = Object.entries(where)[0];
-        const row = db._users.find((u) => u[k] === v);
-        return row ? { ...row } : null;
-      },
-      async findFirst({ where }) {
-        const row = db._users.find((u) => matches(u, where));
-        return row ? { ...row } : null;
-      },
-      async findMany({ where, skip = 0, take } = {}) {
-        const rows = db._users.filter((u) => matches(u, where)).map((u) => ({ ...u }));
-        return rows.slice(skip, take === undefined ? undefined : skip + take);
-      },
-      async count({ where } = {}) {
-        return db._users.filter((u) => matches(u, where)).length;
-      },
-      async create({ data }) {
-        for (const f of ['email', 'employeeId']) {
-          if (db._users.some((u) => u[f] === data[f])) throw uniqueError(f);
-        }
-        const now = new Date();
-        const row = {
-          id: randomUUID(),
-          designation: null,
-          reportingManagerId: null,
-          isActive: true,
-          createdAt: now,
-          updatedAt: now,
-          ...data,
-        };
-        db._users.push(row);
-        return { ...row };
-      },
-      async update({ where, data }) {
-        const row = db._users.find((u) => u.id === where.id);
-        if (!row) throw new Error('Record not found');
-        for (const f of ['email', 'employeeId']) {
-          if (f in data && db._users.some((u) => u !== row && u[f] === data[f]))
-            throw uniqueError(f);
-        }
-        Object.assign(row, data, { updatedAt: new Date() });
-        return { ...row };
-      },
+    _loans: [],
+    _uploads: [],
+    _uploadRows: [],
+    _uploadRowId: 1n,
+  };
+
+  db.user = makeTable(db._users, { uniqueFields: ['email', 'employeeId'], defaults: { designation: null, reportingManagerId: null, isActive: true } });
+  db.auditLog = {
+    async create({ data }) {
+      const row = { id: db._auditId++, createdAt: new Date(), ...data };
+      db._audit.push(row);
+      return { ...row };
     },
-    auditLog: {
-      async create({ data }) {
-        const row = { id: db._auditId++, createdAt: new Date(), ...data };
-        db._audit.push(row);
-        return { ...row };
-      },
-      async findMany({ where, skip = 0, take } = {}) {
-        const rows = db._audit.filter((a) => matches(a, where)).sort((a, b) => Number(b.id - a.id));
-        return rows.slice(skip, take === undefined ? undefined : skip + take);
-      },
-      async count({ where } = {}) {
-        return db._audit.filter((a) => matches(a, where)).length;
-      },
+    async findMany({ where, skip = 0, take } = {}) {
+      const rows = db._audit.filter((a) => matches(a, where)).sort((a, b) => Number(b.id - a.id));
+      return rows.slice(skip, take === undefined ? undefined : skip + take);
     },
-    // Real Prisma rolls back on error. The fake does too, by snapshotting.
-    async $transaction(fn) {
-      const snap = {
-        users: db._users.map((u) => ({ ...u })),
-        audit: [...db._audit],
-        id: db._auditId,
-      };
-      try {
-        return await fn(db);
-      } catch (err) {
-        db._users = snap.users;
-        db._audit = snap.audit;
-        db._auditId = snap.id;
-        throw err;
-      }
+    async count({ where } = {}) {
+      return db._audit.filter((a) => matches(a, where)).length;
     },
   };
+  db.loan = makeTable(db._loans, { pk: 'loanId', genId: () => undefined });
+  db.dataUpload = makeTable(db._uploads);
+  db.uploadRow = {
+    ...makeTable(db._uploadRows, { genId: () => db._uploadRowId++ }),
+    async deleteMany({ where }) {
+      const before = db._uploadRows.length;
+      db._uploadRows = db._uploadRows.filter((r) => !matches(r, where));
+      return { count: before - db._uploadRows.length };
+    },
+  };
+
+  // Real Prisma rolls back on error. The fake does too, by snapshotting every table.
+  db.$transaction = async (fn) => {
+    const snap = {
+      users: db._users.map((u) => ({ ...u })),
+      audit: [...db._audit],
+      auditId: db._auditId,
+      loans: db._loans.map((l) => ({ ...l })),
+      uploads: db._uploads.map((u) => ({ ...u })),
+      uploadRows: db._uploadRows.map((r) => ({ ...r })),
+      uploadRowId: db._uploadRowId,
+    };
+    try {
+      return await fn(db);
+    } catch (err) {
+      db._users = snap.users;
+      db._audit = snap.audit;
+      db._auditId = snap.auditId;
+      db._loans = snap.loans;
+      db._uploads = snap.uploads;
+      db._uploadRows = snap.uploadRows;
+      db._uploadRowId = snap.uploadRowId;
+      throw err;
+    }
+  };
+
   return db;
 }

@@ -24,22 +24,23 @@ enum Designation {
 }
 
 model User {
-  id               String       @id @default(uuid())
-  employeeId       String       @unique @map("employee_id")
-  firstName        String       @map("first_name")
-  lastName         String       @map("last_name")
-  mobile           String
-  email            String       @unique
-  passwordHash     String       @map("password_hash")
-  role             Role
-  designation      Designation?
-  reportingManagerId String?    @map("reporting_manager_id")
-  reportingManager User?        @relation("Reports", fields: [reportingManagerId], references: [id])
-  reports          User[]       @relation("Reports")
-  isActive         Boolean      @default(true) @map("is_active")
-  createdAt        DateTime     @default(now()) @map("created_at")
-  updatedAt        DateTime     @updatedAt @map("updated_at")
-  auditLogs        AuditLog[]
+  id                 String       @id @default(uuid())
+  employeeId         String       @unique @map("employee_id")
+  firstName          String       @map("first_name")
+  lastName           String       @map("last_name")
+  mobile             String
+  email              String       @unique
+  passwordHash       String       @map("password_hash")
+  role               Role
+  designation        Designation?
+  reportingManagerId String?      @map("reporting_manager_id")
+  reportingManager   User?        @relation("Reports", fields: [reportingManagerId], references: [id])
+  reports            User[]       @relation("Reports")
+  isActive           Boolean      @default(true) @map("is_active")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
+  auditLogs          AuditLog[]
+  dataUploads        DataUpload[]
 
   @@map("users")
 }
@@ -58,4 +59,121 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+enum UploadType {
+  loan
+  collateral
+  additional
+}
+
+enum UploadStatus {
+  Reviewed
+  Imported
+}
+
+enum RowResult {
+  New
+  Updated
+  Error
+}
+
+model Loan {
+  loanId String @id @map("loan_id")
+
+  // Loan
+  loanAmount               Decimal?  @map("loan_amount") @db.Decimal(14, 2)
+  emiAmount                Decimal?  @map("emi_amount") @db.Decimal(14, 2)
+  product                  String
+  subProduct               String?   @map("sub_product")
+  numberOfPaidInstallments Int?      @map("number_of_paid_installments")
+  earliestUnpaidEmiDate    DateTime? @map("earliest_unpaid_emi_date") @db.Date
+  noOfInstallments         Int?      @map("no_of_installments")
+  isNpa                    Boolean?  @map("is_npa")
+  noOfEmisPaid             Int?      @map("no_of_emis_paid")
+  noOfEmisUnpaid           Int?      @map("no_of_emis_unpaid")
+  noOfEmisOverdue          Int?      @map("no_of_emis_overdue")
+  latestPaymentDate        DateTime? @map("latest_payment_date") @db.Date
+  financierId              String?   @map("financier_id")
+  paymentLink              String?   @map("payment_link")
+  currentDpd               Int       @map("current_dpd")
+
+  // Dues
+  totalDue                  Decimal? @map("total_due") @db.Decimal(14, 2)
+  totalPrincipalDue         Decimal? @map("total_principal_due") @db.Decimal(14, 2)
+  totalInterestDue          Decimal  @map("total_interest_due") @db.Decimal(14, 2)
+  totalFeesDue              Decimal  @map("total_fees_due") @db.Decimal(14, 2)
+  totalPrincipalOutstanding Decimal  @map("total_principal_outstanding") @db.Decimal(14, 2)
+  foreclosureAmount         Decimal? @map("foreclosure_amount") @db.Decimal(14, 2)
+  collectableEmiAmount      Decimal? @map("collectable_emi_amount") @db.Decimal(14, 2)
+  upcomingEmiAmount         Decimal? @map("upcoming_emi_amount") @db.Decimal(14, 2)
+  overdueEmiAmount          Decimal? @map("overdue_emi_amount") @db.Decimal(14, 2)
+  overdueAccruedInterest    Decimal? @map("overdue_accrued_interest") @db.Decimal(14, 2)
+  overdueCharges            Decimal? @map("overdue_charges") @db.Decimal(14, 2)
+  totalOutstanding          Decimal? @map("total_outstanding") @db.Decimal(14, 2)
+
+  // Customer
+  customerId        String? @map("customer_id")
+  customerName      String  @map("customer_name")
+  firstName         String? @map("first_name")
+  middleName        String? @map("middle_name")
+  lastName          String? @map("last_name")
+  mobile            String
+  email             String?
+  preferredLanguage String? @map("preferred_language")
+
+  // Address
+  clientAddressId String? @map("client_address_id")
+  line1           String? @map("line_1")
+  line2           String? @map("line_2")
+  line3           String? @map("line_3")
+  landmark        String?
+  pincode         String?
+  city            String?
+  state           String?
+
+  lastUploadId String?     @map("last_upload_id")
+  lastUpload   DataUpload? @relation(fields: [lastUploadId], references: [id])
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([product])
+  @@index([city])
+  @@map("loans")
+}
+
+model DataUpload {
+  id          String       @id @default(uuid())
+  uploadType  UploadType   @map("upload_type")
+  fileName    String       @map("file_name")
+  filePath    String       @map("file_path")
+  uploadedBy  String       @map("uploaded_by")
+  uploader    User         @relation(fields: [uploadedBy], references: [id])
+  totalRows   Int          @default(0) @map("total_rows")
+  newRows     Int          @default(0) @map("new_rows")
+  updatedRows Int          @default(0) @map("updated_rows")
+  failedRows  Int          @default(0) @map("failed_rows")
+  status      UploadStatus @default(Reviewed)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  rows  UploadRow[]
+  loans Loan[]
+
+  @@map("data_uploads")
+}
+
+model UploadRow {
+  id       BigInt     @id @default(autoincrement())
+  uploadId String     @map("upload_id")
+  upload   DataUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+  rowNo    Int        @map("row_no")
+  loanId   String?    @map("loan_id")
+  result   RowResult
+  issue    String?
+  payload  Json?
+
+  @@index([uploadId, result])
+  @@map("upload_rows")
 }

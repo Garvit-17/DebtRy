@@ -59,6 +59,14 @@ curl localhost:4000/health
 
 Reporting chain: ACM → ZCM → NCM → ED → CEO.
 
+## Loan data upload
+
+- Admins upload loan data from **Data management → Settlement eligible cases**: download the `.xlsx` template, fill one row per loan, upload (`.xlsx` or `.csv`, up to 10 MB / 10,000 rows), review the classified rows (New / Updated / Error), then import. Only error-free files can be imported; errors can be downloaded as a CSV.
+- Legacy `.xls` files are rejected — re-save as `.xlsx` or `.csv` first (the `exceljs` library used for parsing cannot read the old binary format).
+- Column headers are matched flexibly (case/space/underscore-insensitive) against the canonical list and common aliases in `server/src/modules/import-framework/types/loan.js`.
+- Generate realistic dummy data for local development/demo with `npm run sample-data -w server`, which writes `sample-data/loans_valid_100.xlsx`, `loans_valid_100.csv`, `loans_with_errors.xlsx` and a `sample-data/README.md` describing the seeded errors. Generation is deterministic (seeded PRNG), so the same files are produced every run.
+- Makers see loans in **Loans** with the customer mobile number masked (`98******10`); admins see it unmasked in both the list and loan detail.
+
 ## Database, migrations and the audit log
 
 - Schema lives in `server/prisma/schema.prisma`. Create or apply migrations with `npm run migrate -w server` (reads `.env` from the repo root).
