@@ -6,8 +6,9 @@ function maskMobile(mobile) {
   return `${mobile.slice(0, 2)}${'*'.repeat(6)}${mobile.slice(-2)}`;
 }
 
+const toStr = (v) => (v === null || v === undefined ? null : v.toString());
+
 function toApiLoan(loan, { maskedMobile }) {
-  const toStr = (v) => (v === null || v === undefined ? null : v.toString());
   return {
     ...loan,
     mobile: maskedMobile ? maskMobile(loan.mobile) : loan.mobile,
@@ -26,6 +27,14 @@ function toApiLoan(loan, { maskedMobile }) {
     overdueCharges: toStr(loan.overdueCharges),
     totalOutstanding: toStr(loan.totalOutstanding),
     openCaseId: loan.openCaseId ?? null,
+  };
+}
+
+function toApiCollateral(c) {
+  return {
+    ...c,
+    originalValue: toStr(c.originalValue),
+    currentMarketValue: toStr(c.currentMarketValue),
   };
 }
 
@@ -57,5 +66,13 @@ export async function listLoans(db, caller, { search, product, city, isNpa, page
 export async function getLoan(db, loanId) {
   const loan = await db.loan.findUnique({ where: { loanId } });
   if (!loan) throw new AppError(404, 'NOT_FOUND', 'Loan not found');
-  return toApiLoan(loan, { maskedMobile: false });
+  const [collaterals, additionalData] = await Promise.all([
+    db.collateral.findMany({ where: { loanId } }),
+    db.additionalData.findUnique({ where: { loanId } }),
+  ]);
+  return {
+    ...toApiLoan(loan, { maskedMobile: false }),
+    collaterals: collaterals.map(toApiCollateral),
+    additionalData: additionalData ?? null,
+  };
 }

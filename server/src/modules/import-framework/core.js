@@ -29,7 +29,14 @@ export function matchHeaders(fileHeaders, config) {
 
 // Validates and classifies every row. Pure: no database, no file I/O.
 // existingIds: Set of keys already present, to tell New from Updated.
-export function processRows(rows, config, headerToKey, existingIds = new Set()) {
+// existingLoanIds: Set of loan ids known to exist, required when config.mustExistIn === 'loan'.
+export function processRows(
+  rows,
+  config,
+  headerToKey,
+  existingIds = new Set(),
+  existingLoanIds = new Set(),
+) {
   const keyToHeader = Object.fromEntries(Object.entries(headerToKey).map(([h, k]) => [k, h]));
   const seenAt = new Map(); // key value -> first rowNo seen
 
@@ -46,6 +53,15 @@ export function processRows(rows, config, headerToKey, existingIds = new Set()) 
     }
     return { rowNo: row.rowNo, payload, issues };
   });
+
+  if (config.mustExistIn === 'loan') {
+    for (const p of parsed) {
+      const key = p.payload[config.keyColumn];
+      if (key !== undefined && key !== null && !existingLoanIds.has(key)) {
+        p.issues.push('Loan not found; upload loan data first');
+      }
+    }
+  }
 
   if (config.uniqueInFile) {
     for (const p of parsed) {
@@ -70,4 +86,15 @@ export function processRows(rows, config, headerToKey, existingIds = new Set()) 
     const result = existingIds.has(key) ? 'Updated' : 'New';
     return { rowNo: p.rowNo, result, issue: null, payload: p.payload };
   });
+}
+
+// Maps a parsed row payload (column keys) to Prisma field names (column.dbField),
+// skipping columns with no dbField (accepted but not persisted) and payload keys
+// the config doesn't describe.
+export function toDbFields(config, payload) {
+  const out = {};
+  for (const col of config.columns) {
+    if (col.dbField && payload[col.key] !== undefined) out[col.dbField] = payload[col.key];
+  }
+  return out;
 }

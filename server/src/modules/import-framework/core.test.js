@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { matchHeaders, processRows } from './core.js';
+import { matchHeaders, processRows, toDbFields } from './core.js';
+import { loanUploadConfig } from './types/loan.js';
 
 const config = {
   keyColumn: 'CLIENT_LOAN_ID',
@@ -82,5 +83,72 @@ describe('processRows', () => {
     ];
     const result = run(rows);
     expect(result[0].payload.TOTAL_FEES_DUE).toBe('1000.50');
+  });
+});
+
+describe('toDbFields', () => {
+  it('maps every payload key that has a dbField to its Prisma field name', () => {
+    const payload = {
+      CLIENT_LOAN_ID: 'LN1',
+      PRODUCT: 'Personal Loan',
+      TOTAL_FEES_DUE: '100.00',
+      MOBILE_NUMBER: '9000000001',
+    };
+    const fields = toDbFields(loanUploadConfig, payload);
+    expect(fields).toEqual({
+      loanId: 'LN1',
+      product: 'Personal Loan',
+      totalFeesDue: '100.00',
+      mobile: '9000000001',
+    });
+  });
+
+  it('skips columns with no dbField (architecture extras not in the Loan table)', () => {
+    const fields = toDbFields(loanUploadConfig, { tenure: 36, PRODUCT: 'Home Loan' });
+    expect(fields).toEqual({ product: 'Home Loan' });
+  });
+
+  it('skips payload keys the column list does not describe', () => {
+    const fields = toDbFields(loanUploadConfig, { PRODUCT: 'Home Loan', UNKNOWN_KEY: 'x' });
+    expect(fields).toEqual({ product: 'Home Loan' });
+  });
+});
+
+describe('processRows mustExistIn', () => {
+  const mustExistConfig = {
+    ...config,
+    uniqueInFile: false,
+    mustExistIn: 'loan',
+  };
+
+  const run = (rows, existingLoanIds) => {
+    const { headerToKey } = matchHeaders(
+      ['CLIENT_LOAN_ID', 'PRODUCT', 'TOTAL_FEES_DUE'],
+      mustExistConfig,
+    );
+    return processRows(rows, mustExistConfig, headerToKey, new Set(), existingLoanIds);
+  };
+
+  it('errors when the key is not in the supplied existing-loan-ids set', () => {
+    const rows = [{ rowNo: 2, cells: { CLIENT_LOAN_ID: 'GHOST', PRODUCT: 'P', TOTAL_FEES_DUE: 1 } }];
+    const result = run(rows, new Set(['A']));
+    expect(result[0].result).toBe('Error');
+    expect(result[0].issue).toMatch(/Loan not found; upload loan data first/);
+  });
+
+  it('accepts a row whose key is in the existing-loan-ids set', () => {
+    const rows = [{ rowNo: 2, cells: { CLIENT_LOAN_ID: 'A', PRODUCT: 'P', TOTAL_FEES_DUE: 1 } }];
+    const result = run(rows, new Set(['A']));
+    expect(result[0].result).toBe('New');
+  });
+
+  it('allows repeated keys across rows without flagging a duplicate when uniqueInFile is false', () => {
+    const rows = [
+      { rowNo: 2, cells: { CLIENT_LOAN_ID: 'A', PRODUCT: 'P', TOTAL_FEES_DUE: 1 } },
+      { rowNo: 3, cells: { CLIENT_LOAN_ID: 'A', PRODUCT: 'P', TOTAL_FEES_DUE: 2 } },
+    ];
+    const result = run(rows, new Set(['A']));
+    expect(result.every((r) => r.result === 'New')).toBe(true);
+    expect(result.every((r) => r.issue === null)).toBe(true);
   });
 });

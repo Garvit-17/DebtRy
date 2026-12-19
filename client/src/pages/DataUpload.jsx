@@ -8,16 +8,42 @@ import {
   Tabs,
   Tag,
   Typography,
-  Upload as AntUpload,
 } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Upload as AntUpload } from 'antd';
 import { api, apiError, downloadFile } from '../api/client.js';
 
 const RESULT_COLOR = { New: 'blue', Updated: 'gold', Error: 'red' };
 
-export default function LoanUpload() {
+const TYPE_CONFIG = {
+  loan: {
+    title: 'Upload settlement eligible cases',
+    description:
+      'Download the template, fill one row per loan, then upload it below. Columns marked ' +
+      'required must be filled. Amounts are in ₹; dates are DD-MM-YYYY.',
+    templateName: 'loan_template.xlsx',
+  },
+  collateral: {
+    title: 'Upload collateral data',
+    description:
+      'Download the template, fill one row per collateral (a loan can have more than one), then ' +
+      'upload it below. Loan ids must already exist. Re-uploading for a loan replaces its ' +
+      'previous collateral rows. Amounts are in ₹; dates are DD-MM-YYYY.',
+    templateName: 'collateral_template.xlsx',
+  },
+  additional: {
+    title: 'Upload additional data',
+    description:
+      'Download the template, fill one row per loan, then upload it below. Loan ids must ' +
+      'already exist. Re-uploading updates existing rows. Dates are DD-MM-YYYY.',
+    templateName: 'additional_template.xlsx',
+  },
+};
+
+export default function DataUpload() {
+  const { type } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [uploadId, setUploadId] = useState(null);
@@ -25,11 +51,13 @@ export default function LoanUpload() {
   const [tab, setTab] = useState('all');
   const [page, setPage] = useState(1);
 
+  const config = TYPE_CONFIG[type];
+
   const review = useMutation({
     mutationFn: async (file) => {
       const form = new FormData();
       form.append('file', file);
-      return (await api.post('/uploads/loan', form)).data.upload;
+      return (await api.post(`/uploads/${type}`, form)).data.upload;
     },
     onSuccess: (upload) => setUploadId(upload.id),
   });
@@ -59,6 +87,10 @@ export default function LoanUpload() {
     enabled: Boolean(uploadId),
   });
 
+  if (!config) {
+    return <Alert type="error" showIcon message={`Unknown upload type: ${type}`} />;
+  }
+
   const step = uploadId ? (upload?.status === 'Imported' ? 2 : 1) : 0;
 
   const reset = () => {
@@ -81,7 +113,7 @@ export default function LoanUpload() {
       <Button type="link" style={{ padding: 0 }} onClick={() => navigate('/data')}>
         ← Data management
       </Button>
-      <Typography.Title level={3}>Upload settlement eligible cases</Typography.Title>
+      <Typography.Title level={3}>{config.title}</Typography.Title>
 
       <Steps
         current={step}
@@ -95,11 +127,8 @@ export default function LoanUpload() {
 
       {step === 0 && (
         <Space direction="vertical" size="large">
-          <Typography.Paragraph>
-            Download the template, fill one row per loan, then upload it below. Columns marked
-            required must be filled. Amounts are in ₹; dates are DD-MM-YYYY.
-          </Typography.Paragraph>
-          <Button onClick={() => downloadFile('/uploads/template/loan', 'loan_template.xlsx')}>
+          <Typography.Paragraph>{config.description}</Typography.Paragraph>
+          <Button onClick={() => downloadFile(`/uploads/template/${type}`, config.templateName)}>
             Download template (.xlsx)
           </Button>
           <AntUpload.Dragger

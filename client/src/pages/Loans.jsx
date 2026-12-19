@@ -3,6 +3,24 @@ import { Alert, Descriptions, Drawer, Input, Table, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { api, apiError } from '../api/client.js';
 
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
+
+const COLLATERAL_COLUMNS = [
+  { title: 'Type', dataIndex: 'collateralType' },
+  { title: 'Description', dataIndex: 'description', render: (v) => v ?? '—' },
+  { title: 'Registration no.', dataIndex: 'registrationNo', render: (v) => v ?? '—' },
+  { title: 'Original value', dataIndex: 'originalValue', render: (v) => (v != null ? `₹${v}` : '—') },
+  {
+    title: 'Current market value',
+    dataIndex: 'currentMarketValue',
+    render: (v) => (v != null ? `₹${v}` : '—'),
+  },
+  { title: 'Valuation date', dataIndex: 'valuationDate', render: fmtDate },
+  { title: 'Ownership', dataIndex: 'ownershipStatus', render: (v) => v ?? '—' },
+  { title: 'Repossession', dataIndex: 'repossessionStatus', render: (v) => v ?? '—' },
+  { title: 'Legal charge', dataIndex: 'legalChargeStatus', render: (v) => v ?? '—' },
+];
+
 export default function Loans() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -98,6 +116,64 @@ export default function Loans() {
             </Descriptions.Item>
             <Descriptions.Item label="Open case">{detail.openCaseId ?? 'None'}</Descriptions.Item>
           </Descriptions>
+        )}
+
+        {detail && (
+          <>
+            <Typography.Title level={5} style={{ marginTop: 24 }}>
+              Collateral
+            </Typography.Title>
+            {detail.collaterals.length === 0 ? (
+              <Typography.Text type="secondary">No collateral on file</Typography.Text>
+            ) : (
+              <Table
+                rowKey={(r) => r.id}
+                size="small"
+                columns={COLLATERAL_COLUMNS}
+                dataSource={detail.collaterals}
+                pagination={false}
+                scroll={{ x: true }}
+              />
+            )}
+          </>
+        )}
+
+        {detail && (
+          <>
+            <Typography.Title level={5} style={{ marginTop: 24 }}>
+              Additional data
+            </Typography.Title>
+            {!detail.additionalData ? (
+              <Typography.Text type="secondary">No additional data on file</Typography.Text>
+            ) : (
+              <Descriptions column={1} bordered size="small">
+                <Descriptions.Item label="Guarantor name">
+                  {detail.additionalData.guarantorName ?? '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Guarantor mobile">
+                  {detail.additionalData.guarantorMobile ?? '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Last contact date">
+                  {fmtDate(detail.additionalData.lastContactDate)}
+                </Descriptions.Item>
+                <Descriptions.Item label="Contact outcome">
+                  {detail.additionalData.contactOutcome ?? '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Legal case status">
+                  {detail.additionalData.legalCaseStatus ?? '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Previous settlement">
+                  {detail.additionalData.previousSettlementFlag ? 'Yes' : 'No'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Hardship reason">
+                  {detail.additionalData.customerHardshipReason ?? '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="Remarks">
+                  {detail.additionalData.remarks ?? '—'}
+                </Descriptions.Item>
+              </Descriptions>
+            )}
+          </>
         )}
       </Drawer>
     </div>

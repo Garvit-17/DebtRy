@@ -59,13 +59,15 @@ curl localhost:4000/health
 
 Reporting chain: ACM → ZCM → NCM → ED → CEO.
 
-## Loan data upload
+## Data upload (loan, collateral, additional data)
 
-- Admins upload loan data from **Data management → Settlement eligible cases**: download the `.xlsx` template, fill one row per loan, upload (`.xlsx` or `.csv`, up to 10 MB / 10,000 rows), review the classified rows (New / Updated / Error), then import. Only error-free files can be imported; errors can be downloaded as a CSV.
+- Admins upload data from **Data management**, one card per file type — **Settlement eligible cases** (loan), **Collateral data** and **Additional data** — each via the same 3-step flow (download template → upload → review and import) at `/data/:type/upload`: download the `.xlsx` template, fill one row per record, upload (`.xlsx` or `.csv`, up to 10 MB / 10,000 rows), review the classified rows (New / Updated / Error), then import. Only error-free files can be imported; errors can be downloaded as a CSV.
 - Legacy `.xls` files are rejected — re-save as `.xlsx` or `.csv` first (the `exceljs` library used for parsing cannot read the old binary format).
-- Column headers are matched flexibly (case/space/underscore-insensitive) against the canonical list and common aliases in `server/src/modules/import-framework/types/loan.js`.
-- Generate realistic dummy data for local development/demo with `npm run sample-data -w server`, which writes `sample-data/loans_valid_100.xlsx`, `loans_valid_100.csv`, `loans_with_errors.xlsx` and a `sample-data/README.md` describing the seeded errors. Generation is deterministic (seeded PRNG), so the same files are produced every run.
-- Makers see loans in **Loans** with the customer mobile number masked (`98******10`); admins see it unmasked in both the list and loan detail.
+- Column headers are matched flexibly (case/space/underscore-insensitive) against the canonical list and common aliases, defined per type in `server/src/modules/import-framework/types/{loan,collateral,additional}.js`.
+- Collateral and additional-data rows require their `loan_id` to already exist (loan data must be uploaded first); unknown loan ids are rejected with "Loan not found; upload loan data first". A loan can have many collateral rows (not unique in file) but at most one additional-data row (duplicate loan ids in the same additional-data file are an error).
+- Collateral import **replaces** a loan's entire set of collateral rows with the ones in the uploaded file (delete-then-insert, in the same transaction as the import) — every valid collateral row is classified `New`, since there is no row-level "Updated" concept. Additional data is upserted by loan id as usual.
+- Generate realistic dummy data for local development/demo with `npm run sample-data -w server`, which writes `sample-data/loans_valid_100.xlsx`, `loans_valid_100.csv`, `loans_with_errors.xlsx`, `collateral_valid.xlsx`, `collateral_with_errors.xlsx`, `additional_valid.xlsx`, `additional_with_errors.xlsx` and a `sample-data/README.md` describing the seeded errors. Generation is deterministic (seeded PRNG), so the same files are produced every run; upload the loan file first since the collateral/additional fixtures reference its loan ids.
+- Makers see loans in **Loans** with the customer mobile number masked (`98******10`); admins see it unmasked in both the list and loan detail. The loan detail drawer also shows that loan's collateral (table) and additional data (description list), with empty states when none has been uploaded.
 
 ## Database, migrations and the audit log
 

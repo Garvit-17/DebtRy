@@ -2,7 +2,7 @@ import { AppError, validationError } from '../../lib/errors.js';
 import { audit } from '../../lib/audit.js';
 import { readRows } from '../../lib/excel.js';
 import { toCsv } from '../../lib/csv.js';
-import { matchHeaders, processRows } from '../import-framework/core.js';
+import { matchHeaders, processRows, toDbFields } from '../import-framework/core.js';
 import { getUploadConfig } from '../import-framework/registry.js';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -12,61 +12,32 @@ function fileRejected(message) {
   return new AppError(422, 'FILE_REJECTED', message);
 }
 
-// Maps a loan payload (upper-case keys) to Prisma column fields (camelCase).
-const LOAN_FIELD_MAP = {
-  CLIENT_LOAN_ID: 'loanId',
-  LOAN_AMOUNT: 'loanAmount',
-  EMI_AMOUNT: 'emiAmount',
-  PRODUCT: 'product',
-  SUB_PRODUCT: 'subProduct',
-  NUMBER_OF_PAID_INSTALLMENTS: 'numberOfPaidInstallments',
-  EARLIEST_UNPAID_EMI_DATE: 'earliestUnpaidEmiDate',
-  TOTAL_DUE: 'totalDue',
-  TOTAL_PRINCIPAL_DUE: 'totalPrincipalDue',
-  TOTAL_INTEREST_DUE: 'totalInterestDue',
-  TOTAL_FEES_DUE: 'totalFeesDue',
-  CURRENT_DPD: 'currentDpd',
-  CUSTOMER_ID: 'customerId',
-  CUSTOMER_NAME: 'customerName',
-  FIRST_NAME: 'firstName',
-  MIDDLE_NAME: 'middleName',
-  LAST_NAME: 'lastName',
-  MOBILE_NUMBER: 'mobile',
-  EMAIL: 'email',
-  PREFERRED_LANGUAGE: 'preferredLanguage',
-  client_address_id: 'clientAddressId',
-  LINE_1: 'line1',
-  LINE_2: 'line2',
-  LINE_3: 'line3',
-  LANDMARK: 'landmark',
-  PINCODE: 'pincode',
-  CITY: 'city',
-  STATE: 'state',
-  FINANCIER_ID: 'financierId',
-  PAYMENT_LINK: 'paymentLink',
-  TOTAL_PRINCIPAL_OUTSTANDING: 'totalPrincipalOutstanding',
-  FORECLOSURE_AMOUNT: 'foreclosureAmount',
-  COLLECTABLE_EMI_AMOUNT: 'collectableEmiAmount',
-  NO_OF_INSTALLMENTS: 'noOfInstallments',
-  IS_NPA: 'isNpa',
-  NO_OF_EMIS_PAID: 'noOfEmisPaid',
-  NO_OF_EMIS_UNPAID: 'noOfEmisUnpaid',
-  upcoming_emi_amount: 'upcomingEmiAmount',
-  overdue_emi_amount: 'overdueEmiAmount',
-  overdue_accrued_interest: 'overdueAccruedInterest',
-  overdue_charges: 'overdueCharges',
-  no_of_emis_overdue: 'noOfEmisOverdue',
-  latest_payment_date: 'latestPaymentDate',
-  total_outstanding: 'totalOutstanding',
-};
-
-function toLoanFields(payload) {
-  const out = {};
-  for (const [key, field] of Object.entries(LOAN_FIELD_MAP)) {
-    if (payload[key] !== undefined) out[field] = payload[key];
-  }
-  delete out.loanId; // the key column is handled separately (where/create id)
+// Maps a row payload to the fields of its target table, excluding the key column
+// itself (callers handle the id via where/create separately).
+function toTargetFields(config, payload) {
+  const out = toDbFields(config, payload);
+  const keyCol = config.columns.find((c) => c.key === config.keyColumn);
+  if (keyCol?.dbField) delete out[keyCol.dbField];
   return out;
+}
+
+async function lookupLoanIds(db, keys) {
+  if (!keys.length) return new Set();
+  const rows = await db.loan.findMany({ where: { loanId: { in: keys } } });
+  return new Set(rows.map((r) => r.loanId));
+}
+
+// Ids already present in the row's *target* table, used to tell New from Updated.
+// Collateral has no per-row identity (many rows per loan, always replaced on
+// import), so every valid collateral row classifies as New.
+async function lookupExistingIds(db, type, keys) {
+  if (!keys.length) return new Set();
+  if (type === 'loan') return lookupLoanIds(db, keys);
+  if (type === 'additional') {
+    const rows = await db.additionalData.findMany({ where: { loanId: { in: keys } } });
+    return new Set(rows.map((r) => r.loanId));
+  }
+  return new Set();
 }
 
 export async function createUploadReview(db, actor, { type, fileName, buffer, storage }) {
@@ -87,21 +58,13 @@ export async function createUploadReview(db, actor, { type, fileName, buffer, st
     throw fileRejected(`Missing required column(s): ${missing.join(', ')}`);
   }
 
-  const keys = [
-    ...new Set(
-      rows
-        .map(
-          (r) => r.cells[Object.keys(headerToKey).find((h) => headerToKey[h] === config.keyColumn)],
-        )
-        .filter(Boolean),
-    ),
-  ];
-  const existingRows = keys.length
-    ? await db.loan.findMany({ where: { loanId: { in: keys } } })
-    : [];
-  const existingIds = new Set(existingRows.map((r) => r.loanId));
+  const keyHeader = Object.keys(headerToKey).find((h) => headerToKey[h] === config.keyColumn);
+  const keys = [...new Set(rows.map((r) => r.cells[keyHeader]).filter(Boolean))];
 
-  const classified = processRows(rows, config, headerToKey, existingIds);
+  const existingIds = await lookupExistingIds(db, type, keys);
+  const existingLoanIds = config.mustExistIn === 'loan' ? await lookupLoanIds(db, keys) : new Set();
+
+  const classified = processRows(rows, config, headerToKey, existingIds, existingLoanIds);
   const filePath = await storage.save(buffer, fileName);
 
   return db.$transaction(async (tx) => {
@@ -145,6 +108,7 @@ export async function importUpload(db, actor, uploadId) {
   if (upload.status !== 'Reviewed') {
     throw new AppError(409, 'INVALID_STATE', `Upload is already ${upload.status}`);
   }
+  const config = getUploadConfig(upload.uploadType);
 
   const goodRows = await db.uploadRow.findMany({
     where: { uploadId, result: { in: ['New', 'Updated'] } },
@@ -158,21 +122,53 @@ export async function importUpload(db, actor, uploadId) {
       });
       if (guard.count === 0) throw new AppError(409, 'INVALID_STATE', 'Upload is already Imported');
 
-      const ids = goodRows.map((r) => r.loanId).filter(Boolean);
-      const existing = ids.length ? await tx.loan.findMany({ where: { loanId: { in: ids } } }) : [];
-      const existingIds = new Set(existing.map((l) => l.loanId));
-
       let newCount = 0;
       let updatedCount = 0;
-      for (const row of goodRows) {
-        const fields = toLoanFields(row.payload);
-        fields.lastUploadId = upload.id;
-        if (existingIds.has(row.loanId)) {
-          await tx.loan.update({ where: { loanId: row.loanId }, data: fields });
-          updatedCount++;
-        } else {
-          await tx.loan.create({ data: { loanId: row.loanId, ...fields } });
-          newCount++;
+
+      if (upload.uploadType === 'collateral') {
+        // No per-row identity: a file's valid rows replace all of a loan's
+        // existing collaterals, grouped by loan id, in this same transaction.
+        const byLoan = new Map();
+        for (const row of goodRows) {
+          const list = byLoan.get(row.loanId) ?? [];
+          list.push(toTargetFields(config, row.payload));
+          byLoan.set(row.loanId, list);
+        }
+        for (const [loanId, items] of byLoan) {
+          await tx.collateral.deleteMany({ where: { loanId } });
+          await tx.collateral.createMany({ data: items.map((fields) => ({ loanId, ...fields })) });
+        }
+        newCount = goodRows.length;
+      } else if (upload.uploadType === 'additional') {
+        const ids = goodRows.map((r) => r.loanId).filter(Boolean);
+        const existing = ids.length
+          ? await tx.additionalData.findMany({ where: { loanId: { in: ids } } })
+          : [];
+        const existingIds = new Set(existing.map((a) => a.loanId));
+        for (const row of goodRows) {
+          const fields = toTargetFields(config, row.payload);
+          if (existingIds.has(row.loanId)) {
+            await tx.additionalData.update({ where: { loanId: row.loanId }, data: fields });
+            updatedCount++;
+          } else {
+            await tx.additionalData.create({ data: { loanId: row.loanId, ...fields } });
+            newCount++;
+          }
+        }
+      } else {
+        const ids = goodRows.map((r) => r.loanId).filter(Boolean);
+        const existing = ids.length ? await tx.loan.findMany({ where: { loanId: { in: ids } } }) : [];
+        const existingIds = new Set(existing.map((l) => l.loanId));
+        for (const row of goodRows) {
+          const fields = toTargetFields(config, row.payload);
+          fields.lastUploadId = upload.id;
+          if (existingIds.has(row.loanId)) {
+            await tx.loan.update({ where: { loanId: row.loanId }, data: fields });
+            updatedCount++;
+          } else {
+            await tx.loan.create({ data: { loanId: row.loanId, ...fields } });
+            newCount++;
+          }
         }
       }
 

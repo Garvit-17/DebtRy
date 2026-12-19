@@ -115,6 +115,8 @@ export function createFakeDb() {
     _uploads: [],
     _uploadRows: [],
     _uploadRowId: 1n,
+    _collaterals: [],
+    _additionalData: [],
   };
 
   db.user = makeTable(db._users, { uniqueFields: ['email', 'employeeId'], defaults: { designation: null, reportingManagerId: null, isActive: true } });
@@ -134,14 +136,32 @@ export function createFakeDb() {
   };
   db.loan = makeTable(db._loans, { pk: 'loanId', genId: () => undefined });
   db.dataUpload = makeTable(db._uploads);
+  // deleteMany mutates the array in place (splice), not by reassigning db._xxx:
+  // makeTable's other methods close over this same array reference, and a
+  // reassignment here would silently detach them from future writes.
+  function deleteInPlace(rows, where) {
+    let removed = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (matches(rows[i], where)) {
+        rows.splice(i, 1);
+        removed++;
+      }
+    }
+    return { count: removed };
+  }
   db.uploadRow = {
     ...makeTable(db._uploadRows, { genId: () => db._uploadRowId++ }),
     async deleteMany({ where }) {
-      const before = db._uploadRows.length;
-      db._uploadRows = db._uploadRows.filter((r) => !matches(r, where));
-      return { count: before - db._uploadRows.length };
+      return deleteInPlace(db._uploadRows, where);
     },
   };
+  db.collateral = {
+    ...makeTable(db._collaterals),
+    async deleteMany({ where }) {
+      return deleteInPlace(db._collaterals, where);
+    },
+  };
+  db.additionalData = makeTable(db._additionalData, { pk: 'loanId', genId: () => undefined });
 
   // Real Prisma rolls back on error. The fake does too, by snapshotting every table.
   db.$transaction = async (fn) => {
@@ -153,6 +173,8 @@ export function createFakeDb() {
       uploads: db._uploads.map((u) => ({ ...u })),
       uploadRows: db._uploadRows.map((r) => ({ ...r })),
       uploadRowId: db._uploadRowId,
+      collaterals: db._collaterals.map((r) => ({ ...r })),
+      additionalData: db._additionalData.map((r) => ({ ...r })),
     };
     try {
       return await fn(db);
@@ -164,6 +186,8 @@ export function createFakeDb() {
       db._uploads = snap.uploads;
       db._uploadRows = snap.uploadRows;
       db._uploadRowId = snap.uploadRowId;
+      db._collaterals = snap.collaterals;
+      db._additionalData = snap.additionalData;
       throw err;
     }
   };

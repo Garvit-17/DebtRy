@@ -6,7 +6,7 @@ import Login from './pages/Login.jsx';
 import Users from './pages/Users.jsx';
 import UserCreate from './pages/UserCreate.jsx';
 import DataManagement from './pages/DataManagement.jsx';
-import LoanUpload from './pages/LoanUpload.jsx';
+import DataUpload from './pages/DataUpload.jsx';
 import Loans from './pages/Loans.jsx';
 import { RequireAuth, RequireRole } from './auth/guards.jsx';
 import { useAuth } from './auth/AuthContext.jsx';
@@ -35,7 +35,7 @@ export default function App() {
               {item.key === '/data' && (
                 <>
                   <Route path="/data" element={<DataManagement />} />
-                  <Route path="/data/loan/upload" element={<LoanUpload />} />
+                  <Route path="/data/:type/upload" element={<DataUpload />} />
                 </>
               )}
               {item.key === '/loans' && <Route path="/loans" element={<Loans />} />}

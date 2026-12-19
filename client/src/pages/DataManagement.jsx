@@ -44,12 +44,21 @@ export default function DataManagement() {
           </Button>
         </Card>
         <Card title="Collateral data" style={{ width: 340 }}>
-          <Typography.Paragraph type="secondary">Coming soon.</Typography.Paragraph>
-          <Button disabled>Upload file</Button>
+          <Typography.Paragraph type="secondary">
+            Collateral held against each loan. A loan&apos;s existing collateral is replaced by
+            its latest upload.
+          </Typography.Paragraph>
+          <Button type="primary" onClick={() => navigate('/data/collateral/upload')}>
+            Upload file
+          </Button>
         </Card>
         <Card title="Additional data" style={{ width: 340 }}>
-          <Typography.Paragraph type="secondary">Coming soon.</Typography.Paragraph>
-          <Button disabled>Upload file</Button>
+          <Typography.Paragraph type="secondary">
+            Guarantor and contact details per loan, shown on the loan detail view.
+          </Typography.Paragraph>
+          <Button type="primary" onClick={() => navigate('/data/additional/upload')}>
+            Upload file
+          </Button>
         </Card>
       </Space>
 

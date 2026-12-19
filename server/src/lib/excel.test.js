@@ -60,6 +60,15 @@ describe('readRows (csv)', () => {
     expect(headers).toEqual(['A', 'B']);
     expect(rows.map((r) => r.cells.A)).toEqual(['x', 'y']);
   });
+
+  it('keeps a DD-MM-YYYY date cell as the original string, not auto-converted to a Date', async () => {
+    // exceljs's CSV reader defaults to also matching MM-DD-YYYY, which would
+    // silently swap month/day for any day <= 12 (e.g. "01-06-2024" -> 6 Jan,
+    // not 1 June). Our own `date` parser (parsers.js) must see the raw string.
+    const buf = Buffer.from('D\n01-06-2024\n');
+    const { rows } = await readRows(buf, 'file.csv');
+    expect(rows[0].cells.D).toBe('01-06-2024');
+  });
 });
 
 describe('readRows (unsupported)', () => {

@@ -87,4 +87,26 @@ describe('GET /loans/:id', () => {
   it('404 for an unknown loan', async () => {
     expect((await request(app).get('/loans/NOPE').set(as(makerToken))).status).toBe(404);
   });
+
+  it('includes collaterals and additional data when present', async () => {
+    await db.collateral.create({
+      data: {
+        loanId: 'LN000001',
+        collateralType: 'Vehicle',
+        currentMarketValue: '400000.50',
+      },
+    });
+    await db.additionalData.create({ data: { loanId: 'LN000001', guarantorName: 'G' } });
+
+    const r = await request(app).get('/loans/LN000001').set(as(makerToken));
+    expect(r.body.loan.collaterals).toHaveLength(1);
+    expect(r.body.loan.collaterals[0].currentMarketValue).toBe('400000.50');
+    expect(r.body.loan.additionalData.guarantorName).toBe('G');
+  });
+
+  it('shows an empty collaterals array and null additional data when neither was ever imported', async () => {
+    const r = await request(app).get('/loans/LN000002').set(as(makerToken));
+    expect(r.body.loan.collaterals).toEqual([]);
+    expect(r.body.loan.additionalData).toBeNull();
+  });
 });

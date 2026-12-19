@@ -18,7 +18,11 @@ export async function readRows(buffer, fileName, { maxRows = 10000 } = {}) {
     await wb.xlsx.load(buffer);
     worksheet = wb.worksheets[0];
   } else {
-    worksheet = await wb.csv.read(bufferToStream(buffer));
+    // Disable exceljs's built-in CSV date auto-detection: its default formats
+    // include MM-DD-YYYY, which silently misreads our DD-MM-YYYY dates as
+    // month/day swapped whenever the day is <= 12. Date cells are parsed from
+    // the raw string by our own `date` parser instead (parsers.js).
+    worksheet = await wb.csv.read(bufferToStream(buffer), { dateFormats: [] });
   }
   if (!worksheet) throw new Error('No readable sheet found in file');
 

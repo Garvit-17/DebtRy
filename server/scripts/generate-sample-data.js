@@ -107,6 +107,86 @@ export function buildLoanRows(count = 100) {
   return rows;
 }
 
+const COLLATERAL_TYPES = ['Vehicle', 'Residential Property', 'Commercial Property', 'Gold'];
+const OWNERSHIP_STATUSES = ['Self-owned', 'Co-owned', 'Family-owned'];
+const REPOSSESSION_STATUSES = ['Not repossessed', 'Repossessed', 'In process'];
+const LEGAL_CHARGE_STATUSES = ['Registered', 'Pending', 'Not applicable'];
+const CONTACT_OUTCOMES = ['Promised to pay', 'No response', 'Refused', 'Disputed', 'Requested callback'];
+const LEGAL_CASE_STATUSES = ['None', 'Notice sent', 'Filed', 'In court'];
+const HARDSHIP_REASONS = ['Job loss', 'Medical emergency', 'Business loss', 'None'];
+
+// Picks `count` loans deterministically from the same rng stream used to build their rows,
+// so the fixture always references real loan ids without a second, independent seed.
+function pickLoans(rng, loanRows, count) {
+  const pool = [...loanRows];
+  const picked = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    const idx = Math.floor(rng() * pool.length);
+    picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+export function buildCollateralRows(loanRows) {
+  const rng = mulberry32(SEED + 1);
+  const covered = pickLoans(rng, loanRows, Math.round(loanRows.length * 0.6));
+  const rows = [];
+  for (const loan of covered) {
+    const rowCount = rng() < 0.5 ? 1 : 2;
+    for (let i = 0; i < rowCount; i++) {
+      const originalValue = round2(100000 + rng() * 900000);
+      const depreciation = 0.6 + rng() * 0.35;
+      const valuationDate = new Date(2024, Math.floor(rng() * 12), 1 + Math.floor(rng() * 28));
+      rows.push({
+        loan_id: loan.CLIENT_LOAN_ID,
+        collateral_type: pick(rng, COLLATERAL_TYPES),
+        description: `${pick(rng, COLLATERAL_TYPES)} pledged against ${loan.CLIENT_LOAN_ID}`,
+        registration_no: `REG${pad(Math.floor(rng() * 1e6), 6)}`,
+        original_value: originalValue,
+        current_market_value: round2(originalValue * depreciation),
+        valuation_date: fmtDate(valuationDate),
+        ownership_status: pick(rng, OWNERSHIP_STATUSES),
+        repossession_status: pick(rng, REPOSSESSION_STATUSES),
+        legal_charge_status: pick(rng, LEGAL_CHARGE_STATUSES),
+      });
+    }
+  }
+  return rows;
+}
+
+export function buildAdditionalRows(loanRows) {
+  const rng = mulberry32(SEED + 2);
+  const covered = pickLoans(rng, loanRows, Math.round(loanRows.length * 0.4));
+  const rows = [];
+  for (const loan of covered) {
+    const contactDate = new Date(2025, Math.floor(rng() * 12), 1 + Math.floor(rng() * 28));
+    const hasSettled = rng() < 0.3;
+    rows.push({
+      loan_id: loan.CLIENT_LOAN_ID,
+      guarantor_name: `${pick(rng, FIRST_NAMES)} ${pick(rng, LAST_NAMES)}`,
+      guarantor_mobile: `91000${pad(Math.floor(rng() * 100000), 5)}`,
+      last_contact_date: fmtDate(contactDate),
+      contact_outcome: pick(rng, CONTACT_OUTCOMES),
+      legal_case_status: pick(rng, LEGAL_CASE_STATUSES),
+      previous_settlement_flag: hasSettled ? 'Y' : 'N',
+      customer_hardship_reason: pick(rng, HARDSHIP_REASONS),
+      remarks: `Guarantor contacted re: ${loan.CLIENT_LOAN_ID}`,
+    });
+  }
+  return rows;
+}
+
+const COLLATERAL_HEADERS = [
+  'loan_id', 'collateral_type', 'description', 'registration_no', 'original_value',
+  'current_market_value', 'valuation_date', 'ownership_status', 'repossession_status',
+  'legal_charge_status',
+];
+
+const ADDITIONAL_HEADERS = [
+  'loan_id', 'guarantor_name', 'guarantor_mobile', 'last_contact_date', 'contact_outcome',
+  'legal_case_status', 'previous_settlement_flag', 'customer_hardship_reason', 'remarks',
+];
+
 const HEADERS = [
   'CLIENT_LOAN_ID', 'LOAN_AMOUNT', 'EMI_AMOUNT', 'PRODUCT', 'SUB_PRODUCT',
   'NUMBER_OF_PAID_INSTALLMENTS', 'EARLIEST_UNPAID_EMI_DATE', 'TOTAL_DUE', 'TOTAL_PRINCIPAL_DUE',
@@ -119,21 +199,21 @@ const HEADERS = [
   'total_outstanding',
 ];
 
-async function writeXlsx(rows, filePath) {
+async function writeXlsx(rows, filePath, headers = HEADERS, sheetName = 'Data') {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Loans');
-  ws.addRow(HEADERS);
-  for (const row of rows) ws.addRow(HEADERS.map((h) => row[h] ?? ''));
+  const ws = wb.addWorksheet(sheetName);
+  ws.addRow(headers);
+  for (const row of rows) ws.addRow(headers.map((h) => row[h] ?? ''));
   await wb.xlsx.writeFile(filePath);
 }
 
-function writeCsv(rows, filePath) {
+function writeCsv(rows, filePath, headers = HEADERS) {
   const esc = (v) => {
     const s = String(v ?? '');
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const lines = [HEADERS.join(',')];
-  for (const row of rows) lines.push(HEADERS.map((h) => esc(row[h])).join(','));
+  const lines = [headers.join(',')];
+  for (const row of rows) lines.push(headers.map((h) => esc(row[h])).join(','));
   fs.writeFileSync(filePath, lines.join('\n') + '\n');
 }
 
@@ -161,6 +241,33 @@ function buildErrorRows() {
   return rows;
 }
 
+// Seeded problems for the collateral error file (1-based data row).
+const COLLATERAL_ERROR_NOTES = [
+  { row: 2, field: 'loan_id', note: 'loan_id does not exist (GHOST001); upload loan data first' },
+  { row: 3, field: 'current_market_value', note: 'current_market_value is negative (-1000)' },
+];
+
+function buildCollateralErrorRows(loanRows) {
+  const rows = buildCollateralRows(loanRows).slice(0, 10);
+  rows[0] = { ...rows[0], loan_id: 'GHOST001' };
+  rows[1] = { ...rows[1], current_market_value: -1000 };
+  return rows;
+}
+
+// Seeded problems for the additional-data error file (1-based data row).
+const ADDITIONAL_ERROR_NOTES = [
+  { row: 2, field: 'loan_id', note: 'loan_id does not exist (GHOST002); upload loan data first' },
+  { row: 4, field: 'loan_id', note: 'Duplicate of row 5 (same loan id)' },
+  { row: 5, field: 'loan_id', note: 'Duplicate of row 4' },
+];
+
+function buildAdditionalErrorRows(loanRows) {
+  const rows = buildAdditionalRows(loanRows).slice(0, 10);
+  rows[0] = { ...rows[0], loan_id: 'GHOST002' };
+  rows[2] = { ...rows[2], loan_id: rows[3].loan_id }; // row 4 duplicates row 5's id
+  return rows;
+}
+
 export async function generate(outDir = path.join(__dirname, '..', '..', 'sample-data')) {
   fs.mkdirSync(outDir, { recursive: true });
   const valid = buildLoanRows(100);
@@ -168,11 +275,29 @@ export async function generate(outDir = path.join(__dirname, '..', '..', 'sample
   writeCsv(valid, path.join(outDir, 'loans_valid_100.csv'));
   await writeXlsx(buildErrorRows(), path.join(outDir, 'loans_with_errors.xlsx'));
 
+  const collateralValid = buildCollateralRows(valid);
+  await writeXlsx(collateralValid, path.join(outDir, 'collateral_valid.xlsx'), COLLATERAL_HEADERS, 'Collateral');
+  await writeXlsx(
+    buildCollateralErrorRows(valid),
+    path.join(outDir, 'collateral_with_errors.xlsx'),
+    COLLATERAL_HEADERS,
+    'Collateral',
+  );
+
+  const additionalValid = buildAdditionalRows(valid);
+  await writeXlsx(additionalValid, path.join(outDir, 'additional_valid.xlsx'), ADDITIONAL_HEADERS, 'Additional');
+  await writeXlsx(
+    buildAdditionalErrorRows(valid),
+    path.join(outDir, 'additional_with_errors.xlsx'),
+    ADDITIONAL_HEADERS,
+    'Additional',
+  );
+
   const readme = [
     '# Sample data (fake, generated)',
     '',
     'Generated by `npm run sample-data -w server`. Deterministic: re-running produces identical files.',
-    'No real customer data: mobiles follow 90000xxxxx and emails end in @example.test.',
+    'No real customer data: mobiles follow 90000xxxxx/91000xxxxx and emails end in @example.test.',
     '',
     '## loans_valid_100.xlsx / .csv',
     '100 internally-consistent loans. Reviewing this file should show 100 New rows and 0 errors.',
@@ -182,12 +307,28 @@ export async function generate(outDir = path.join(__dirname, '..', '..', 'sample
     '',
     ...ERROR_NOTES.map((e) => `- Row ${e.row}: ${e.note}`),
     '',
+    '## collateral_valid.xlsx',
+    `${collateralValid.length} collateral rows across ~60 of the 100 loans (1-2 rows per loan). Upload loans_valid_100 first, then review this file: expect ${collateralValid.length} New rows and 0 errors.`,
+    '',
+    '## collateral_with_errors.xlsx',
+    '10 rows with these seeded problems:',
+    '',
+    ...COLLATERAL_ERROR_NOTES.map((e) => `- Row ${e.row}: ${e.note}`),
+    '',
+    '## additional_valid.xlsx',
+    `${additionalValid.length} additional-data rows across ~40 of the 100 loans (one row per loan). Upload loans_valid_100 first, then review this file: expect ${additionalValid.length} New rows and 0 errors.`,
+    '',
+    '## additional_with_errors.xlsx',
+    '10 rows with these seeded problems:',
+    '',
+    ...ADDITIONAL_ERROR_NOTES.map((e) => `- Row ${e.row}: ${e.note}`),
+    '',
   ].join('\n');
   fs.writeFileSync(path.join(outDir, 'README.md'), readme);
   return { outDir };
 }
 
-export { buildErrorRows, ERROR_NOTES };
+export { buildErrorRows, ERROR_NOTES, COLLATERAL_ERROR_NOTES, ADDITIONAL_ERROR_NOTES };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { outDir } = await generate();

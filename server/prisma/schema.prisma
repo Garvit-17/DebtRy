@@ -138,9 +138,53 @@ model Loan {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  collaterals    Collateral[]
+  additionalData AdditionalData?
+
   @@index([product])
   @@index([city])
   @@map("loans")
+}
+
+model Collateral {
+  id     String @id @default(uuid())
+  loanId String @map("loan_id")
+  loan   Loan   @relation(fields: [loanId], references: [loanId])
+
+  collateralType     String    @map("collateral_type")
+  description        String?
+  registrationNo     String?   @map("registration_no")
+  originalValue      Decimal?  @map("original_value") @db.Decimal(14, 2)
+  currentMarketValue Decimal?  @map("current_market_value") @db.Decimal(14, 2)
+  valuationDate      DateTime? @map("valuation_date") @db.Date
+  ownershipStatus    String?   @map("ownership_status")
+  repossessionStatus String?   @map("repossession_status")
+  legalChargeStatus  String?   @map("legal_charge_status")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([loanId])
+  @@map("collaterals")
+}
+
+model AdditionalData {
+  loanId String @id @map("loan_id")
+  loan   Loan   @relation(fields: [loanId], references: [loanId])
+
+  guarantorName          String?   @map("guarantor_name")
+  guarantorMobile        String?   @map("guarantor_mobile")
+  lastContactDate        DateTime? @map("last_contact_date") @db.Date
+  contactOutcome         String?   @map("contact_outcome")
+  legalCaseStatus        String?   @map("legal_case_status")
+  previousSettlementFlag Boolean?  @map("previous_settlement_flag")
+  customerHardshipReason String?   @map("customer_hardship_reason")
+  remarks                String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("additional_data")
 }
 
 model DataUpload {
