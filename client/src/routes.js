@@ -1,5 +1,11 @@
 export const NAV_ITEMS = [
-  { key: '/policy', label: 'Policy setup', title: 'Policy setup', roles: ['admin'] },
+  {
+    key: '/policy',
+    label: 'Policy setup',
+    title: 'Policy setup',
+    roles: ['admin'],
+    real: true,
+  },
   {
     key: '/cases',
     label: 'Case management',

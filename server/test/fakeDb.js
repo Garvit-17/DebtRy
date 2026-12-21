@@ -33,6 +33,19 @@ function uniqueError(field) {
 }
 
 // A generic in-memory table: enough Prisma-shaped methods for the services in this project.
+function sortRows(result, orderBy) {
+  if (!orderBy) return result;
+  const [spec] = [].concat(orderBy);
+  const [field, dir] = Object.entries(spec)[0];
+  result.sort((a, b) => {
+    const av = a[field] instanceof Date ? a[field].getTime() : a[field];
+    const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
+    const cmp = av > bv ? 1 : av < bv ? -1 : 0;
+    return dir === 'desc' ? -cmp : cmp;
+  });
+  return result;
+}
+
 function makeTable(rows, { pk = 'id', genId = () => randomUUID(), uniqueFields = [], defaults = {} } = {}) {
   const find = (where) => rows.find((r) => matches(r, where));
   return {
@@ -41,22 +54,15 @@ function makeTable(rows, { pk = 'id', genId = () => randomUUID(), uniqueFields =
       const row = rows.find((r) => r[k] === v);
       return row ? { ...row } : null;
     },
-    async findFirst({ where } = {}) {
-      const row = find(where);
-      return row ? { ...row } : null;
+    async findFirst({ where, orderBy } = {}) {
+      const matched = rows.filter((r) => matches(r, where)).map((r) => ({ ...r }));
+      return sortRows(matched, orderBy)[0] ?? null;
     },
     async findMany({ where, orderBy, skip = 0, take } = {}) {
-      let result = rows.filter((r) => matches(r, where)).map((r) => ({ ...r }));
-      if (orderBy) {
-        const [spec] = [].concat(orderBy);
-        const [field, dir] = Object.entries(spec)[0];
-        result.sort((a, b) => {
-          const av = a[field] instanceof Date ? a[field].getTime() : a[field];
-          const bv = b[field] instanceof Date ? b[field].getTime() : b[field];
-          const cmp = av > bv ? 1 : av < bv ? -1 : 0;
-          return dir === 'desc' ? -cmp : cmp;
-        });
-      }
+      const result = sortRows(
+        rows.filter((r) => matches(r, where)).map((r) => ({ ...r })),
+        orderBy,
+      );
       return result.slice(skip, take === undefined ? undefined : skip + take);
     },
     async count({ where } = {}) {
@@ -117,6 +123,7 @@ export function createFakeDb() {
     _uploadRowId: 1n,
     _collaterals: [],
     _additionalData: [],
+    _policies: [],
   };
 
   db.user = makeTable(db._users, { uniqueFields: ['email', 'employeeId'], defaults: { designation: null, reportingManagerId: null, isActive: true } });
@@ -162,6 +169,7 @@ export function createFakeDb() {
     },
   };
   db.additionalData = makeTable(db._additionalData, { pk: 'loanId', genId: () => undefined });
+  db.policy = makeTable(db._policies, { uniqueFields: ['version'] });
 
   // Real Prisma rolls back on error. The fake does too, by snapshotting every table.
   db.$transaction = async (fn) => {
@@ -175,6 +183,7 @@ export function createFakeDb() {
       uploadRowId: db._uploadRowId,
       collaterals: db._collaterals.map((r) => ({ ...r })),
       additionalData: db._additionalData.map((r) => ({ ...r })),
+      policies: db._policies.map((r) => ({ ...r })),
     };
     try {
       return await fn(db);
@@ -188,6 +197,7 @@ export function createFakeDb() {
       db._uploadRowId = snap.uploadRowId;
       db._collaterals = snap.collaterals;
       db._additionalData = snap.additionalData;
+      db._policies = snap.policies;
       throw err;
     }
   };

@@ -41,8 +41,23 @@ model User {
   updatedAt          DateTime     @updatedAt @map("updated_at")
   auditLogs          AuditLog[]
   dataUploads        DataUpload[]
+  policies           Policy[]
 
   @@map("users")
+}
+
+model Policy {
+  id         String   @id @default(uuid())
+  version    Int
+  sourceText String?  @map("source_text")
+  rulesJson  Json     @map("rules_json")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdBy  String   @map("created_by")
+  creator    User     @relation(fields: [createdBy], references: [id])
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@unique([version])
+  @@map("policies")
 }
 
 // Append-only: a database trigger (added in the migration) blocks UPDATE, DELETE and TRUNCATE.

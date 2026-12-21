@@ -69,6 +69,13 @@ Reporting chain: ACM → ZCM → NCM → ED → CEO.
 - Generate realistic dummy data for local development/demo with `npm run sample-data -w server`, which writes `sample-data/loans_valid_100.xlsx`, `loans_valid_100.csv`, `loans_with_errors.xlsx`, `collateral_valid.xlsx`, `collateral_with_errors.xlsx`, `additional_valid.xlsx`, `additional_with_errors.xlsx` and a `sample-data/README.md` describing the seeded errors. Generation is deterministic (seeded PRNG), so the same files are produced every run; upload the loan file first since the collateral/additional fixtures reference its loan ids.
 - Makers see loans in **Loans** with the customer mobile number masked (`98******10`); admins see it unmasked in both the list and loan detail. The loan detail drawer also shows that loan's collateral (table) and additional data (description list), with empty states when none has been uploaded.
 
+## Policy and the approval rule engine
+
+- Admins define the approval policy on **Policy setup**: a list of rules, each with a `component` (`principal`/`interest`/`charges`/`total`), a `when` clause (`all`/`any` of `{field, op, value}` conditions), and `then`/`else` approval levels (designations + AND/OR). "Load sample policy" starts from the prototype's example; "Add rule" builds one from scratch.
+- `evaluatePolicy(rulesJson, facts)` (`server/src/modules/rule-engine/engine.js`) is a pure function — no database or network access — that evaluates every rule whose component has a waiver greater than 0, merges the matched rules' levels by level number (union designations, AND beats OR, dedupe keeping a designation only at its lowest level, renumber without gaps), and returns `{ levels, matchedRules }`. It is covered by the 12-row test matrix in `engine.test.js`.
+- `PUT /policy` (admin only) validates `rules_json` with Zod and, in one transaction, saves a new row with `version = previous + 1` and deactivates the old one — policy rows are never updated or deleted. `GET /policy` returns the active policy; `GET /policy/versions` lists history; `GET /policy/sample` returns the example policy; none of these ever change what's stored.
+- `POST /policy/preview` runs the engine against a candidate `rules_json` and a sample set of facts without saving anything — this is what the Policy setup page's "Test your policy" panel calls, rendering the resulting route as level chips (e.g. `L1: ACM` then `L2: ZCM`).
+
 ## Database, migrations and the audit log
 
 - Schema lives in `server/prisma/schema.prisma`. Create or apply migrations with `npm run migrate -w server` (reads `.env` from the repo root).
