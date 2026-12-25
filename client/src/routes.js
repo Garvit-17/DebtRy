@@ -20,7 +20,13 @@ export const NAV_ITEMS = [
     roles: ['checker'],
     real: true,
   },
-  { key: '/ledger', label: 'Settlement ledger', title: 'Settlement ledger', roles: ['maker'] },
+  {
+    key: '/ledger',
+    label: 'Settlement ledger',
+    title: 'Settlement ledger',
+    roles: ['maker', 'admin'],
+    real: true,
+  },
   { key: '/users', label: 'Users', title: 'Users', roles: ['admin'], real: true },
   {
     key: '/data',

@@ -12,6 +12,7 @@ describe('assertTransition', () => {
     ['Approved', 'share_with_customer', 'Consent'],
     ['Consent', 'customer_accept', 'Accepted'],
     ['Consent', 'customer_reject', 'CustRejected'],
+    ['Accepted', 'move_to_ledger', 'InLedger'],
     ['InLedger', 'fully_paid', 'Closed'],
   ];
 
@@ -21,6 +22,12 @@ describe('assertTransition', () => {
 
   it('rejects an action not legal from the current status', () => {
     expect(() => assertTransition('Pending', 'customer_accept')).toThrowError(
+      expect.objectContaining({ status: 409, code: 'INVALID_STATE' }),
+    );
+  });
+
+  it('rejects an action other than move_to_ledger from Accepted', () => {
+    expect(() => assertTransition('Accepted', 'customer_accept')).toThrowError(
       expect.objectContaining({ status: 409, code: 'INVALID_STATE' }),
     );
   });

@@ -11,6 +11,7 @@ const TRANSITIONS = [
   { from: 'Approved', action: 'share_with_customer', to: 'Consent' },
   { from: 'Consent', action: 'customer_accept', to: 'Accepted' },
   { from: 'Consent', action: 'customer_reject', to: 'CustRejected' },
+  { from: 'Accepted', action: 'move_to_ledger', to: 'InLedger' },
   { from: 'InLedger', action: 'fully_paid', to: 'Closed' },
 ];
 

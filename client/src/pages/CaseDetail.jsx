@@ -1,17 +1,77 @@
-import { Alert, Card, Descriptions, Steps, Table, Tag, Typography } from 'antd';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Space, Steps, Table, Tag, Typography } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { api, apiError } from '../api/client.js';
+import { useAuth } from '../auth/AuthContext.jsx';
 
 const money = (v) => (v != null ? `₹${v}` : '—');
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 
+function CustomerResponseModal({ open, onCancel, onSubmit }) {
+  const [response, setResponse] = useState('accepted');
+  const [note, setNote] = useState('');
+
+  const canSubmit = response === 'accepted' || note.trim().length > 0;
+
+  return (
+    <Modal
+      title="Record the customer's response"
+      open={open}
+      onCancel={onCancel}
+      onOk={() => onSubmit({ response, note: note.trim() || undefined })}
+      okButtonProps={{ disabled: !canSubmit, danger: response === 'rejected' }}
+      okText="Submit"
+    >
+      <Radio.Group
+        value={response}
+        onChange={(e) => setResponse(e.target.value)}
+        style={{ marginBottom: 12 }}
+      >
+        <Radio value="accepted">Customer accepted</Radio>
+        <Radio value="rejected">Customer rejected</Radio>
+      </Radio.Group>
+      <Input.TextArea
+        rows={3}
+        placeholder={response === 'rejected' ? 'Note (required)' : 'Note (optional)'}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+      />
+    </Modal>
+  );
+}
+
 export default function CaseDetail() {
   const { id } = useParams();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState(null);
+  const [responseModalOpen, setResponseModalOpen] = useState(false);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['cases', id],
     queryFn: async () => (await api.get(`/cases/${id}`)).data.case,
+  });
+
+  const invalidate = async () => {
+    setActionError(null);
+    await queryClient.invalidateQueries({ queryKey: ['cases', id] });
+    await queryClient.invalidateQueries({ queryKey: ['cases'] });
+  };
+
+  const share = useMutation({
+    mutationFn: async () => (await api.post(`/cases/${id}/share`)).data.case,
+    onSuccess: invalidate,
+    onError: (err) => setActionError(apiError(err).message),
+  });
+
+  const respond = useMutation({
+    mutationFn: async (body) => (await api.post(`/cases/${id}/customer-response`, body)).data.case,
+    onSuccess: async () => {
+      setResponseModalOpen(false);
+      await invalidate();
+    },
+    onError: (err) => setActionError(apiError(err).message),
   });
 
   if (isLoading) return null;
@@ -19,12 +79,45 @@ export default function CaseDetail() {
   if (!data) return null;
 
   const levels = [...new Set(data.approvalSteps.map((s) => s.level))].sort((a, b) => a - b);
+  const isCreator = user.id === data.createdBy;
+  const canShare = isCreator && data.status === 'Approved';
+  const canRespond = isCreator && data.status === 'Consent';
 
   return (
     <div>
       <Typography.Title level={3}>
         {data.id} <Tag>{data.status}</Tag>
       </Typography.Title>
+
+      {actionError && (
+        <Alert
+          type="error"
+          showIcon
+          message={actionError}
+          style={{ marginBottom: 12 }}
+          closable
+          onClose={() => setActionError(null)}
+        />
+      )}
+
+      {(canShare || canRespond) && (
+        <Space style={{ marginBottom: 16 }}>
+          {canShare && (
+            <Button type="primary" loading={share.isPending} onClick={() => share.mutate()}>
+              Share with customer
+            </Button>
+          )}
+          {canRespond && (
+            <Button onClick={() => setResponseModalOpen(true)}>Record customer response</Button>
+          )}
+        </Space>
+      )}
+
+      <CustomerResponseModal
+        open={responseModalOpen}
+        onCancel={() => setResponseModalOpen(false)}
+        onSubmit={(body) => respond.mutate(body)}
+      />
 
       <Card size="small" title="Settlement summary" style={{ marginBottom: 16 }}>
         <Descriptions column={3} size="small">

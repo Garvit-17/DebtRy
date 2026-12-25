@@ -133,6 +133,10 @@ export function createFakeDb() {
     _approvalSteps: [],
     _caseDocuments: [],
     _caseSeq: 0n,
+    _notifications: [],
+    _ledgerEntries: [],
+    _ledgerInstalments: [],
+    _payments: [],
   };
 
   db.user = makeTable(db._users, { uniqueFields: ['email', 'employeeId'], defaults: { designation: null, reportingManagerId: null, isActive: true } });
@@ -207,6 +211,10 @@ export function createFakeDb() {
   };
   db.approvalStep = makeTable(db._approvalSteps);
   db.caseDocument = makeTable(db._caseDocuments);
+  db.notificationLog = makeTable(db._notifications);
+  db.ledgerEntry = makeTable(db._ledgerEntries);
+  db.ledgerInstalment = makeTable(db._ledgerInstalments);
+  db.payment = makeTable(db._payments);
 
   // Simulates `SELECT nextval('settlement_case_seq') AS val`, and the `SELECT ... FOR UPDATE`
   // row lock the approvals module issues before deciding a case. fakeDb's `$transaction` runs
@@ -243,6 +251,10 @@ export function createFakeDb() {
       approvalSteps: db._approvalSteps.map((r) => ({ ...r })),
       caseDocuments: db._caseDocuments.map((r) => ({ ...r })),
       caseSeq: db._caseSeq,
+      notifications: db._notifications.map((r) => ({ ...r })),
+      ledgerEntries: db._ledgerEntries.map((r) => ({ ...r })),
+      ledgerInstalments: db._ledgerInstalments.map((r) => ({ ...r })),
+      payments: db._payments.map((r) => ({ ...r })),
     };
     try {
       return await fn(db);
@@ -263,6 +275,10 @@ export function createFakeDb() {
       db._approvalSteps = snap.approvalSteps;
       db._caseDocuments = snap.caseDocuments;
       db._caseSeq = snap.caseSeq;
+      db._notifications = snap.notifications;
+      db._ledgerEntries = snap.ledgerEntries;
+      db._ledgerInstalments = snap.ledgerInstalments;
+      db._payments = snap.payments;
       throw err;
     }
   };

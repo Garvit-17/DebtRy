@@ -13,6 +13,8 @@ import CaseList from './pages/CaseList.jsx';
 import CreateCase from './pages/CreateCase.jsx';
 import CaseDetail from './pages/CaseDetail.jsx';
 import ApprovalPanel from './pages/ApprovalPanel.jsx';
+import LedgerList from './pages/LedgerList.jsx';
+import LedgerDetail from './pages/LedgerDetail.jsx';
 import { RequireAuth, RequireRole } from './auth/guards.jsx';
 import { useAuth } from './auth/AuthContext.jsx';
 import { NAV_ITEMS, homeFor } from './routes.js';
@@ -53,6 +55,12 @@ export default function App() {
                 </>
               )}
               {item.key === '/approvals' && <Route path="/approvals" element={<ApprovalPanel />} />}
+              {item.key === '/ledger' && (
+                <>
+                  <Route path="/ledger" element={<LedgerList />} />
+                  <Route path="/ledger/:id" element={<LedgerDetail />} />
+                </>
+              )}
               {!item.real && (
                 <Route path={`${item.key}/*`} element={<Placeholder title={item.title} />} />
               )}
