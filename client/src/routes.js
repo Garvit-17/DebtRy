@@ -13,6 +13,13 @@ export const NAV_ITEMS = [
     roles: ['maker', 'checker', 'admin'],
     real: true,
   },
+  {
+    key: '/approvals',
+    label: 'Approval panel',
+    title: 'Approval panel',
+    roles: ['checker'],
+    real: true,
+  },
   { key: '/ledger', label: 'Settlement ledger', title: 'Settlement ledger', roles: ['maker'] },
   { key: '/users', label: 'Users', title: 'Users', roles: ['admin'], real: true },
   {

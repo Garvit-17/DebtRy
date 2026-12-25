@@ -208,12 +208,18 @@ export function createFakeDb() {
   db.approvalStep = makeTable(db._approvalSteps);
   db.caseDocument = makeTable(db._caseDocuments);
 
-  // Simulates `SELECT nextval('settlement_case_seq') AS val`, the only raw query the app issues.
+  // Simulates `SELECT nextval('settlement_case_seq') AS val`, and the `SELECT ... FOR UPDATE`
+  // row lock the approvals module issues before deciding a case. fakeDb's `$transaction` runs
+  // its callback to completion with no interleaving, so there is nothing to actually lock —
+  // this is a documented no-op kept only so the same service code runs against both backends.
   db.$queryRaw = async (strings) => {
     const sql = strings.join('');
     if (sql.includes('settlement_case_seq')) {
       db._caseSeq += 1n;
       return [{ val: db._caseSeq }];
+    }
+    if (sql.includes('FOR UPDATE')) {
+      return [];
     }
     throw new Error(`fakeDb.$queryRaw: unsupported query: ${sql}`);
   };

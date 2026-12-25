@@ -9,6 +9,7 @@ import { uploadsRouter } from './modules/uploads/routes.js';
 import { loansRouter } from './modules/loans/routes.js';
 import { policyRouter } from './modules/policy/routes.js';
 import { casesRouter } from './modules/cases/routes.js';
+import { approvalsRouter } from './modules/approvals/routes.js';
 
 // `checkDb` is injectable so tests can simulate the database being up or down.
 export function createApp({ config, checkDb = defaultCheckDb, db = lazyDb } = {}) {
@@ -34,6 +35,7 @@ export function createApp({ config, checkDb = defaultCheckDb, db = lazyDb } = {}
   app.use('/loans', loansRouter({ db, config }));
   app.use('/policy', policyRouter({ db, config }));
   app.use('/cases', casesRouter({ db, config }));
+  app.use(approvalsRouter({ db, config }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

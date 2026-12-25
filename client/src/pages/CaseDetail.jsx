@@ -117,7 +117,7 @@ export default function CaseDetail() {
         )}
       </Card>
 
-      <Card size="small" title="Loan summary">
+      <Card size="small" title="Loan summary" style={{ marginBottom: 16 }}>
         <Descriptions column={2} size="small">
           <Descriptions.Item label="Customer">{data.loan.customerName}</Descriptions.Item>
           <Descriptions.Item label="Product">{data.loan.product}</Descriptions.Item>
@@ -133,6 +133,26 @@ export default function CaseDetail() {
               : 'None on file'}
           </Descriptions.Item>
         </Descriptions>
+      </Card>
+
+      <Card size="small" title="Audit history">
+        {data.auditHistory.length === 0 ? (
+          <Typography.Text type="secondary">No audit entries yet</Typography.Text>
+        ) : (
+          <Table
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={[...data.auditHistory].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))}
+            columns={[
+              { title: 'Action', dataIndex: 'action' },
+              { title: 'Before', dataIndex: 'beforeJson', render: (v) => v?.status ?? '—' },
+              { title: 'After', dataIndex: 'afterJson', render: (v) => v?.status ?? '—' },
+              { title: 'Comment', dataIndex: 'afterJson', render: (v) => v?.comment ?? '—' },
+              { title: 'When', dataIndex: 'createdAt', render: (d) => new Date(d).toLocaleString() },
+            ]}
+          />
+        )}
       </Card>
     </div>
   );
