@@ -9,6 +9,9 @@ import DataManagement from './pages/DataManagement.jsx';
 import DataUpload from './pages/DataUpload.jsx';
 import Loans from './pages/Loans.jsx';
 import PolicySetup from './pages/PolicySetup.jsx';
+import CaseList from './pages/CaseList.jsx';
+import CreateCase from './pages/CreateCase.jsx';
+import CaseDetail from './pages/CaseDetail.jsx';
 import { RequireAuth, RequireRole } from './auth/guards.jsx';
 import { useAuth } from './auth/AuthContext.jsx';
 import { NAV_ITEMS, homeFor } from './routes.js';
@@ -41,6 +44,13 @@ export default function App() {
               )}
               {item.key === '/loans' && <Route path="/loans" element={<Loans />} />}
               {item.key === '/policy' && <Route path="/policy" element={<PolicySetup />} />}
+              {item.key === '/cases' && (
+                <>
+                  <Route path="/cases" element={<CaseList />} />
+                  <Route path="/cases/new" element={<CreateCase />} />
+                  <Route path="/cases/:id" element={<CaseDetail />} />
+                </>
+              )}
               {!item.real && (
                 <Route path={`${item.key}/*`} element={<Placeholder title={item.title} />} />
               )}

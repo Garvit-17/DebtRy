@@ -8,7 +8,7 @@ function maskMobile(mobile) {
 
 const toStr = (v) => (v === null || v === undefined ? null : v.toString());
 
-function toApiLoan(loan, { maskedMobile }) {
+function toApiLoan(loan, { maskedMobile, openCaseId = null }) {
   return {
     ...loan,
     mobile: maskedMobile ? maskMobile(loan.mobile) : loan.mobile,
@@ -26,7 +26,7 @@ function toApiLoan(loan, { maskedMobile }) {
     overdueAccruedInterest: toStr(loan.overdueAccruedInterest),
     overdueCharges: toStr(loan.overdueCharges),
     totalOutstanding: toStr(loan.totalOutstanding),
-    openCaseId: loan.openCaseId ?? null,
+    openCaseId,
   };
 }
 
@@ -63,15 +63,19 @@ export async function listLoans(db, caller, { search, product, city, isNpa, page
   return { items: items.map((l) => toApiLoan(l, { maskedMobile })), total, page, pageSize };
 }
 
+const OPEN_CASE_STATUSES_EXCLUDED = ['Rejected', 'CustRejected', 'Closed'];
+
 export async function getLoan(db, loanId) {
   const loan = await db.loan.findUnique({ where: { loanId } });
   if (!loan) throw new AppError(404, 'NOT_FOUND', 'Loan not found');
-  const [collaterals, additionalData] = await Promise.all([
+  const [collaterals, additionalData, cases] = await Promise.all([
     db.collateral.findMany({ where: { loanId } }),
     db.additionalData.findUnique({ where: { loanId } }),
+    db.settlementCase.findMany({ where: { loanId } }),
   ]);
+  const openCase = cases.find((c) => !OPEN_CASE_STATUSES_EXCLUDED.includes(c.status));
   return {
-    ...toApiLoan(loan, { maskedMobile: false }),
+    ...toApiLoan(loan, { maskedMobile: false, openCaseId: openCase?.id ?? null }),
     collaterals: collaterals.map(toApiCollateral),
     additionalData: additionalData ?? null,
   };

@@ -42,6 +42,8 @@ model User {
   auditLogs          AuditLog[]
   dataUploads        DataUpload[]
   policies           Policy[]
+  casesCreated       SettlementCase[]
+  approvalSteps      ApprovalStep[]
 
   @@map("users")
 }
@@ -55,6 +57,7 @@ model Policy {
   createdBy  String   @map("created_by")
   creator    User     @relation(fields: [createdBy], references: [id])
   createdAt  DateTime @default(now()) @map("created_at")
+  cases      SettlementCase[]
 
   @@unique([version])
   @@map("policies")
@@ -155,6 +158,7 @@ model Loan {
 
   collaterals    Collateral[]
   additionalData AdditionalData?
+  cases          SettlementCase[]
 
   @@index([product])
   @@index([city])
@@ -235,4 +239,122 @@ model UploadRow {
 
   @@index([uploadId, result])
   @@map("upload_rows")
+}
+
+enum CaseStatus {
+  Pending
+  Rework
+  Approved
+  Consent
+  Accepted
+  Rejected
+  CustRejected
+  InLedger
+  Closed
+}
+
+enum CaseComponent {
+  principal
+  interest
+  charges
+}
+
+enum ApprovalType {
+  AND
+  OR
+}
+
+enum ApprovalStepStatus {
+  waiting
+  pending
+  approved
+  rejected
+  sent_back
+  skipped
+}
+
+model SettlementCase {
+  id                    String     @id
+  loanId                String     @map("loan_id")
+  loan                  Loan       @relation(fields: [loanId], references: [loanId])
+  policyId              String     @map("policy_id")
+  policy                Policy     @relation(fields: [policyId], references: [id])
+  status                CaseStatus
+  currentLevel          Int        @map("current_level")
+  revision              Int        @default(1)
+  totalOutstanding       Decimal    @map("total_outstanding") @db.Decimal(14, 2)
+  totalWaiver            Decimal    @map("total_waiver") @db.Decimal(14, 2)
+  finalSettlementAmount  Decimal    @map("final_settlement_amount") @db.Decimal(14, 2)
+  makerRemarks           String?    @map("maker_remarks")
+  customerResponseNote   String?    @map("customer_response_note")
+  createdBy              String     @map("created_by")
+  creator                User       @relation(fields: [createdBy], references: [id])
+  createdAt              DateTime   @default(now()) @map("created_at")
+  updatedAt              DateTime   @updatedAt @map("updated_at")
+
+  components    CaseComponentRow[]
+  planItems     PaymentPlanItem[]
+  approvalSteps ApprovalStep[]
+  documents     CaseDocument[]
+
+  @@index([loanId])
+  @@index([status])
+  @@map("settlement_cases")
+}
+
+model CaseComponentRow {
+  id             String        @id @default(uuid())
+  caseId         String        @map("case_id")
+  case           SettlementCase @relation(fields: [caseId], references: [id])
+  component      CaseComponent
+  outstanding    Decimal       @db.Decimal(14, 2)
+  waiverAmount   Decimal       @map("waiver_amount") @db.Decimal(14, 2)
+  waiverPct      Decimal       @map("waiver_pct") @db.Decimal(5, 2)
+
+  @@index([caseId])
+  @@map("case_components")
+}
+
+model PaymentPlanItem {
+  id           String         @id @default(uuid())
+  caseId       String         @map("case_id")
+  case         SettlementCase @relation(fields: [caseId], references: [id])
+  instalmentNo Int            @map("instalment_no")
+  dueDate      DateTime       @map("due_date") @db.Date
+  amount       Decimal        @db.Decimal(14, 2)
+
+  @@index([caseId])
+  @@map("payment_plan_items")
+}
+
+model ApprovalStep {
+  id          String              @id @default(uuid())
+  caseId      String              @map("case_id")
+  case        SettlementCase      @relation(fields: [caseId], references: [id])
+  revision    Int                 @default(1)
+  level       Int
+  designation Designation
+  approvalType ApprovalType       @map("approval_type")
+  status      ApprovalStepStatus
+  decidedBy   String?             @map("decided_by")
+  decider     User?               @relation(fields: [decidedBy], references: [id])
+  decidedAt   DateTime?           @map("decided_at")
+  comment     String?
+
+  @@index([caseId, revision])
+  @@map("approval_steps")
+}
+
+model CaseDocument {
+  id         String         @id @default(uuid())
+  caseId     String         @map("case_id")
+  case       SettlementCase @relation(fields: [caseId], references: [id])
+  fileName   String         @map("file_name")
+  filePath   String         @map("file_path")
+  size       Int
+  uploadedBy String         @map("uploaded_by")
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  @@index([caseId])
+  @@map("case_documents")
 }

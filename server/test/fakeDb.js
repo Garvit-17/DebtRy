@@ -112,6 +112,9 @@ function makeTable(rows, { pk = 'id', genId = () => randomUUID(), uniqueFields =
   };
 }
 
+// Statuses that mean a case is no longer "open" for the one-open-case-per-loan rule.
+const CLOSED_CASE_STATUSES = ['Rejected', 'CustRejected', 'Closed'];
+
 export function createFakeDb() {
   const db = {
     _users: [],
@@ -124,6 +127,12 @@ export function createFakeDb() {
     _collaterals: [],
     _additionalData: [],
     _policies: [],
+    _cases: [],
+    _caseComponents: [],
+    _paymentPlanItems: [],
+    _approvalSteps: [],
+    _caseDocuments: [],
+    _caseSeq: 0n,
   };
 
   db.user = makeTable(db._users, { uniqueFields: ['email', 'employeeId'], defaults: { designation: null, reportingManagerId: null, isActive: true } });
@@ -171,6 +180,44 @@ export function createFakeDb() {
   db.additionalData = makeTable(db._additionalData, { pk: 'loanId', genId: () => undefined });
   db.policy = makeTable(db._policies, { uniqueFields: ['version'] });
 
+  db.settlementCase = {
+    ...makeTable(db._cases, { genId: () => undefined }),
+    async create({ data }) {
+      const openExists = db._cases.some(
+        (c) => c.loanId === data.loanId && !CLOSED_CASE_STATUSES.includes(c.status),
+      );
+      if (openExists) throw uniqueError('loan_id');
+      const now = new Date();
+      const row = { createdAt: now, updatedAt: now, ...data };
+      db._cases.push(row);
+      return { ...row };
+    },
+  };
+  db.caseComponentRow = {
+    ...makeTable(db._caseComponents),
+    async deleteMany({ where }) {
+      return deleteInPlace(db._caseComponents, where);
+    },
+  };
+  db.paymentPlanItem = {
+    ...makeTable(db._paymentPlanItems),
+    async deleteMany({ where }) {
+      return deleteInPlace(db._paymentPlanItems, where);
+    },
+  };
+  db.approvalStep = makeTable(db._approvalSteps);
+  db.caseDocument = makeTable(db._caseDocuments);
+
+  // Simulates `SELECT nextval('settlement_case_seq') AS val`, the only raw query the app issues.
+  db.$queryRaw = async (strings) => {
+    const sql = strings.join('');
+    if (sql.includes('settlement_case_seq')) {
+      db._caseSeq += 1n;
+      return [{ val: db._caseSeq }];
+    }
+    throw new Error(`fakeDb.$queryRaw: unsupported query: ${sql}`);
+  };
+
   // Real Prisma rolls back on error. The fake does too, by snapshotting every table.
   db.$transaction = async (fn) => {
     const snap = {
@@ -184,6 +231,12 @@ export function createFakeDb() {
       collaterals: db._collaterals.map((r) => ({ ...r })),
       additionalData: db._additionalData.map((r) => ({ ...r })),
       policies: db._policies.map((r) => ({ ...r })),
+      cases: db._cases.map((r) => ({ ...r })),
+      caseComponents: db._caseComponents.map((r) => ({ ...r })),
+      paymentPlanItems: db._paymentPlanItems.map((r) => ({ ...r })),
+      approvalSteps: db._approvalSteps.map((r) => ({ ...r })),
+      caseDocuments: db._caseDocuments.map((r) => ({ ...r })),
+      caseSeq: db._caseSeq,
     };
     try {
       return await fn(db);
@@ -198,6 +251,12 @@ export function createFakeDb() {
       db._collaterals = snap.collaterals;
       db._additionalData = snap.additionalData;
       db._policies = snap.policies;
+      db._cases = snap.cases;
+      db._caseComponents = snap.caseComponents;
+      db._paymentPlanItems = snap.paymentPlanItems;
+      db._approvalSteps = snap.approvalSteps;
+      db._caseDocuments = snap.caseDocuments;
+      db._caseSeq = snap.caseSeq;
       throw err;
     }
   };
