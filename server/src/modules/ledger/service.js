@@ -132,7 +132,7 @@ export async function recordPayment(db, actor, ledgerId, input) {
       const payment = await tx.payment.create({
         data: {
           ledgerId,
-          paymentDate,
+          paymentDate: new Date(`${paymentDate}T00:00:00.000Z`),
           amount: fromPaise(applyPaise),
           appliedToInstalment: instalment.id,
           mode,

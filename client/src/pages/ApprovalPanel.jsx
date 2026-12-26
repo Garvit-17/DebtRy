@@ -15,8 +15,7 @@ import {
 } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiError } from '../api/client.js';
-
-const money = (v) => (v != null ? `₹${v}` : '—');
+import { formatMoney as money } from '../lib/format.js';
 
 function ApprovalTimeline({ approvalSteps }) {
   const levels = [...new Set(approvalSteps.map((s) => s.level))].sort((a, b) => a - b);

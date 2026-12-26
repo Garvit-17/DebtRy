@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Space, Steps, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Space, Spin, Steps, Table, Tag, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { api, apiError } from '../api/client.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { formatMoney as money } from '../lib/format.js';
 
-const money = (v) => (v != null ? `₹${v}` : '—');
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 
 function CustomerResponseModal({ open, onCancel, onSubmit }) {
@@ -74,7 +74,13 @@ export default function CaseDetail() {
     onError: (err) => setActionError(apiError(err).message),
   });
 
-  if (isLoading) return null;
+  if (isLoading) {
+    return (
+      <div style={{ textAlign: 'center', padding: 48 }}>
+        <Spin size="large" />
+      </div>
+    );
+  }
   if (error) return <Alert type="error" showIcon message={apiError(error).message} />;
   if (!data) return null;
 

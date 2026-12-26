@@ -17,6 +17,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { api, apiError } from '../api/client.js';
+import { formatMoney as money } from '../lib/format.js';
 
 const COMPONENTS = [
   { key: 'principal', label: 'Principal', field: 'totalPrincipalOutstanding' },
@@ -30,9 +31,6 @@ const uid = () => nextId++;
 function pct(waiver, outstanding) {
   return outstanding > 0 ? Math.round((waiver / outstanding) * 10000) / 100 : 0;
 }
-
-// Display-only rounding: the server independently validates money in paise.
-const round2 = (n) => Math.round(n * 100) / 100;
 
 export default function CreateCase() {
   const navigate = useNavigate();
@@ -139,10 +137,10 @@ export default function CreateCase() {
             <Descriptions.Item label="Customer">{loan.customerName}</Descriptions.Item>
             <Descriptions.Item label="Product">{loan.product}</Descriptions.Item>
             <Descriptions.Item label="Principal outstanding">
-              ₹{loan.totalPrincipalOutstanding}
+              {money(loan.totalPrincipalOutstanding)}
             </Descriptions.Item>
-            <Descriptions.Item label="Interest due">₹{loan.totalInterestDue}</Descriptions.Item>
-            <Descriptions.Item label="Fees due">₹{loan.totalFeesDue}</Descriptions.Item>
+            <Descriptions.Item label="Interest due">{money(loan.totalInterestDue)}</Descriptions.Item>
+            <Descriptions.Item label="Fees due">{money(loan.totalFeesDue)}</Descriptions.Item>
             <Descriptions.Item label="Open case">{loan.openCaseId ?? 'None'}</Descriptions.Item>
             <Descriptions.Item label="Collateral" span={2}>
               {loan.collaterals?.length
@@ -163,7 +161,7 @@ export default function CreateCase() {
                     {c.label}
                   </Typography.Text>
                   <Typography.Text type="secondary">
-                    Outstanding ₹{outstandingByComponent[c.key]}
+                    Outstanding {money(outstandingByComponent[c.key])}
                   </Typography.Text>
                   <InputNumber
                     addonBefore="Waiver"
@@ -177,10 +175,10 @@ export default function CreateCase() {
               ))}
             </Space>
             <Descriptions column={3} size="small" style={{ marginTop: 16 }}>
-              <Descriptions.Item label="Total outstanding">₹{round2(totalOutstanding)}</Descriptions.Item>
-              <Descriptions.Item label="Total waiver">₹{round2(totalWaiver)}</Descriptions.Item>
+              <Descriptions.Item label="Total outstanding">{money(totalOutstanding)}</Descriptions.Item>
+              <Descriptions.Item label="Total waiver">{money(totalWaiver)}</Descriptions.Item>
               <Descriptions.Item label="Final settlement">
-                ₹{round2(finalSettlementAmount)}
+                {money(finalSettlementAmount)}
               </Descriptions.Item>
             </Descriptions>
             <Space style={{ marginTop: 12 }}>
@@ -257,7 +255,7 @@ export default function CreateCase() {
               Add instalment
             </Button>
             <Typography.Paragraph style={{ marginTop: 12 }}>
-              Remaining to allocate: <strong>₹{round2(remainingToAllocate)}</strong>
+              Remaining to allocate: <strong>{money(remainingToAllocate)}</strong>
             </Typography.Paragraph>
           </Card>
 

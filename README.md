@@ -16,9 +16,14 @@ Internal tool for approving loan settlements. See [docs/architecture.md](docs/ar
 npm install
 cp .env.example .env            # in the repo root, then edit it (server also reads server/.env)
 npm run migrate -w server       # create tables and the audit-log trigger
-npm run seed -w server          # demo users
+npm run reset -w server         # drop, migrate and load the full demo dataset
 npm run dev                     # API on :4000 and client on :5173
 ```
+
+`npm run reset -w server` (and the shorter `npm run reset` from the repo root) wipes the
+target database, re-applies all migrations, and runs the seed — the fastest way to get a
+fully-populated demo environment or to recover from a messy local database. It is
+destructive: never point it at anything but a disposable local/dev database.
 
 ### Environment variables (`.env` in the repo root)
 
@@ -58,6 +63,16 @@ curl localhost:4000/health
 | `ceo@clearx.test`                          | checker | CEO         |
 
 Reporting chain: ACM → ZCM → NCM → ED → CEO.
+
+### Demo dataset
+
+The seed also loads 100 fake loans (across Personal/Business/Vehicle/Gold loan products
+and 5 cities), collateral for roughly 60 of them, additional data (guarantor, contact
+history) for roughly 40, a sample approval policy (principal/interest/charges rules), and
+6 settlement cases in varied stages — one pending at level 1, one pending at level 2, one
+sent back for rework, one fully approved, one shared with the customer awaiting consent,
+and one in the ledger with a partial payment recorded. Re-running the seed is idempotent:
+it upserts the same rows and never touches an already-active policy or an existing case.
 
 ## Data upload (loan, collateral, additional data)
 
@@ -99,7 +114,8 @@ Reporting chain: ACM → ZCM → NCM → ED → CEO.
 | `npm test`                          | Server tests (Vitest, no database needed)   |
 | `npm run lint` / `npm run format`   | ESLint / Prettier                           |
 | `npm run migrate -w server`         | Create/apply Prisma migrations              |
-| `npm run seed -w server`            | Load demo users                             |
+| `npm run seed -w server`            | Load demo users and the full demo dataset   |
+| `npm run reset -w server`           | Drop, migrate and reload the demo dataset   |
 | `npm run build -w client`           | Production build of the client              |
 | `node server/test/devFakeServer.js` | Dev only: API on an in-memory fake database |
 
@@ -111,6 +127,38 @@ server/   Express API (src/modules, lib, middleware) + prisma/ (schema, migratio
 docs/     Architecture, build guide, prototype
 openspec/ Specs and change history
 ```
+
+## Demo script (5 minutes)
+
+Sign in as the users in the [demo logins](#demo-logins-demo-data-only) table above (password `Passw0rd1` for all).
+
+1. **Admin**: upload loans, upload collateral, show history (**Data management**).
+2. **Admin**: show the active policy and the "Test your policy" panel (**Policy setup**).
+3. **Maker**: create a settlement offer with a ₹15,000 principal waiver (**Case management → Create settlement offer**).
+4. **ACM** approves; then **ZCM** approves (**Approval panel**).
+5. **Maker**: share the offer, then record the customer's acceptance (**Case management**, on the approved case).
+6. **Maker**: record two payments and show the resulting ledger status (**Settlement ledger**).
+7. **Admin**: show the audit trail for the case, and try (and fail) to edit it directly — the `audit_logs` table rejects `UPDATE`/`DELETE` at the database level.
+
+The seeded sample cases already cover most of these states (see [Demo dataset](#demo-dataset)), so you can jump straight to any step without redoing the earlier ones.
+
+## Known limitations
+
+This MVP deliberately does not include (see `docs/mvp-build-guide.md` section 10 for the full rationale):
+
+- SSO login
+- Real SMS/email delivery with DLT templates (notifications are logged to the console/database only)
+- Redis/BullMQ-backed background processing for imports
+- Plain-English (LLM-assisted) policy authoring
+- S3/Blob storage for uploaded documents (local disk only)
+- Cloud hosting, CI/CD, monitoring, or backups
+- Repossession-eligible data upload
+- Manual (pre-approved) ledger entries
+- Reporting dashboards
+- Fine-grained, permission-based data masking (masking today is role-based only, e.g. maker vs. admin)
+- A security review
+
+Each of these is expected to arrive later as its own change on top of this MVP.
 
 ## Troubleshooting
 

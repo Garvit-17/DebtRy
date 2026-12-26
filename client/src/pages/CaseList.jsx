@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, apiError } from '../api/client.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { formatMoney } from '../lib/format.js';
 
 const STATUSES = [
   'Pending',
@@ -18,7 +19,7 @@ const STATUSES = [
   'Closed',
 ];
 
-const money = (v) => (v != null ? `₹${v}` : '—');
+const money = formatMoney;
 
 export default function CaseList() {
   const { user } = useAuth();

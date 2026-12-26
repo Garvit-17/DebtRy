@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Descriptions, Drawer, Input, Table, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { api, apiError } from '../api/client.js';
+import { formatMoney } from '../lib/format.js';
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 
@@ -9,11 +10,11 @@ const COLLATERAL_COLUMNS = [
   { title: 'Type', dataIndex: 'collateralType' },
   { title: 'Description', dataIndex: 'description', render: (v) => v ?? '—' },
   { title: 'Registration no.', dataIndex: 'registrationNo', render: (v) => v ?? '—' },
-  { title: 'Original value', dataIndex: 'originalValue', render: (v) => (v != null ? `₹${v}` : '—') },
+  { title: 'Original value', dataIndex: 'originalValue', render: formatMoney },
   {
     title: 'Current market value',
     dataIndex: 'currentMarketValue',
-    render: (v) => (v != null ? `₹${v}` : '—'),
+    render: formatMoney,
   },
   { title: 'Valuation date', dataIndex: 'valuationDate', render: fmtDate },
   { title: 'Ownership', dataIndex: 'ownershipStatus', render: (v) => v ?? '—' },
@@ -46,7 +47,7 @@ export default function Loans() {
     { title: 'City', dataIndex: 'city' },
     { title: 'Mobile', dataIndex: 'mobile' },
     { title: 'DPD', dataIndex: 'currentDpd' },
-    { title: 'Principal outstanding', dataIndex: 'totalPrincipalOutstanding' },
+    { title: 'Principal outstanding', dataIndex: 'totalPrincipalOutstanding', render: formatMoney },
   ];
 
   return (
@@ -107,12 +108,12 @@ export default function Loans() {
             <Descriptions.Item label="Current DPD">{detail.currentDpd}</Descriptions.Item>
             <Descriptions.Item label="NPA">{detail.isNpa ? 'Yes' : 'No'}</Descriptions.Item>
             <Descriptions.Item label="Principal outstanding">
-              ₹{detail.totalPrincipalOutstanding}
+              {formatMoney(detail.totalPrincipalOutstanding)}
             </Descriptions.Item>
-            <Descriptions.Item label="Interest due">₹{detail.totalInterestDue}</Descriptions.Item>
-            <Descriptions.Item label="Fees due">₹{detail.totalFeesDue}</Descriptions.Item>
+            <Descriptions.Item label="Interest due">{formatMoney(detail.totalInterestDue)}</Descriptions.Item>
+            <Descriptions.Item label="Fees due">{formatMoney(detail.totalFeesDue)}</Descriptions.Item>
             <Descriptions.Item label="Total outstanding">
-              ₹{detail.totalOutstanding ?? '—'}
+              {formatMoney(detail.totalOutstanding)}
             </Descriptions.Item>
             <Descriptions.Item label="Open case">{detail.openCaseId ?? 'None'}</Descriptions.Item>
           </Descriptions>

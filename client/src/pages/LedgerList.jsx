@@ -3,10 +3,9 @@ import { Alert, Input, Table, Tabs, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, apiError } from '../api/client.js';
+import { formatMoney as money } from '../lib/format.js';
 
 const STATUSES = ['Not started', 'Partly paid', 'Overdue', 'Fully paid'];
-
-const money = (v) => (v != null ? `₹${v}` : '—');
 
 const STATUS_COLOR = {
   Overdue: 'red',

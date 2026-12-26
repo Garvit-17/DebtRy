@@ -15,6 +15,7 @@
     "migrate": "npm run prisma -- migrate dev",
     "migrate:deploy": "npm run prisma -- migrate deploy",
     "seed": "node --env-file=../.env prisma/seed.js",
+    "reset": "npm run prisma -- migrate reset --force --skip-generate && npm run seed",
     "sample-data": "node scripts/generate-sample-data.js",
     "job:due-reminders": "node --env-file=../.env scripts/due-reminders.js"
   },

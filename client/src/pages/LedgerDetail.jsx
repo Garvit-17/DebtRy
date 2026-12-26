@@ -9,6 +9,7 @@ import {
   InputNumber,
   Modal,
   Select,
+  Spin,
   Table,
   Tag,
   Typography,
@@ -18,8 +19,8 @@ import { useParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { api, apiError } from '../api/client.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { formatMoney as money } from '../lib/format.js';
 
-const money = (v) => (v != null ? `₹${v}` : '—');
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString() : '—');
 
 const STATUS_COLOR = {
@@ -117,7 +118,13 @@ export default function LedgerDetail() {
     onError: (err) => setActionError(apiError(err).message),
   });
 
-  if (isLoading) return null;
+  if (isLoading) {
+    return (
+      <div style={{ textAlign: 'center', padding: 48 }}>
+        <Spin size="large" />
+      </div>
+    );
+  }
   if (error) return <Alert type="error" showIcon message={apiError(error).message} />;
   if (!data) return null;
 
